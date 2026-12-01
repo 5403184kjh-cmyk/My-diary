@@ -155,6 +155,22 @@
   hideFab();
   Tabs[active].render(view);
 
+  /* ---------- 예전 사진(data: URL)을 사진 보관함(IndexedDB)으로 옮기기 ---------- */
+  // 카드 혜택 캡처·꿈 사진이 localStorage(약 5MB)를 차지해 저장이 실패하던 문제를 풀어 줍니다.
+  if (window.Store && typeof Store.migrateEmbeddedPhotos === 'function') {
+    try {
+      Store.migrateEmbeddedPhotos().then(function (r) {
+        if (!r || !r.moved) return;
+        // 편집 창이 열려 있으면 건드리지 않고, 카드·꿈 화면일 때만 새로 그립니다.
+        if (document.querySelector('#sheet-root.is-open')) return;
+        if (active === 'card' || active === 'dream') {
+          try { Tabs[active].render(view); } catch (e) { console.warn(e); }
+        }
+        UI.toast('사진 ' + r.moved + '장을 사진 보관함으로 옮겼어요 · 저장 공간을 비웠어요', 3200);
+      }).catch(function (e) { console.warn('사진 옮기기 실패', e); });
+    } catch (e) { console.warn(e); }
+  }
+
   /* ---------- 오프라인(PWA) ---------- */
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     // 이미 앱을 쓰던 중에 새 버전(sw.js)이 설치되면 화면도 새 파일로 한 번만 새로 고칩니다.

@@ -1,9 +1,13 @@
 /* =========================================================
-   media.js — 일기 사진·동영상 보관소 (IndexedDB)
+   media.js — 사진·동영상 보관소 (IndexedDB)
    · 사진/동영상 원본(Blob)은 IndexedDB('myDiaryMedia' → 'files')에 넣고,
-     일기에는 가벼운 정보(id·종류·이름·형식·크기)만 남깁니다.
-   · 영상은 localStorage(약 5MB)에 담을 수 없어서 IndexedDB를 씁니다.
-   · 사진은 붙일 때 긴 변 1400px JPEG로 줄여 저장합니다.
+     앱 데이터(localStorage)에는 가벼운 참조(id)만 남깁니다.
+   · 일기: media[{ id, kind, name, mime, size }]
+   · 카드 혜택 캡처: photos['idb:<id>', ...]
+   · 꿈 사진: photo = 'idb:<id>'
+   · localStorage는 약 5MB까지라서, 사진을 그대로 넣으면 카드가 몇 장만 넘어도
+     저장에 실패합니다. 그래서 사진은 모두 이 보관소에 둡니다.
+   · 사진은 넣을 때 긴 변 1400px JPEG로 줄여 저장합니다.
    ========================================================= */
 window.MediaStore = (function () {
   'use strict';
@@ -15,7 +19,23 @@ window.MediaStore = (function () {
   const IMAGE_MAX = 1400;   // 사진 긴 변 최대(px)
   const IMAGE_QUALITY = 0.82;
 
+  // 앱 데이터(localStorage)에 남기는 사진 참조
+  const REF_PREFIX = 'idb:';
+
   let dbPromise = null;
+  const urlCache = new Map();   // id → 화면에 보여 줄 임시 주소(blob:)
+
+  function isRef(v) {
+    return typeof v === 'string' && v.indexOf(REF_PREFIX) === 0 && v.length > REF_PREFIX.length;
+  }
+
+  function refOf(id) {
+    return REF_PREFIX + String(id);
+  }
+
+  function idOfRef(v) {
+    return isRef(v) ? String(v).slice(REF_PREFIX.length) : '';
+  }
 
   function supported() {
     try { return !!window.indexedDB; } catch (e) { return false; }
@@ -82,7 +102,10 @@ window.MediaStore = (function () {
   }
 
   function del(id) {
-    return run('readwrite', function (s) { return s['delete'](String(id)); }).then(function () { return true; });
+    return run('readwrite', function (s) { return s['delete'](String(id)); }).then(function () {
+      forget(id);
+      return true;
+    });
   }
 
   function delMany(ids) {
@@ -91,7 +114,18 @@ window.MediaStore = (function () {
     return run('readwrite', function (s) {
       list.forEach(function (id) { s['delete'](id); });
       return null;
-    }).then(function () { return list.length; });
+    }).then(function () {
+      list.forEach(forget);
+      return list.length;
+    });
+  }
+
+  // 화면에 만들어 둔 임시 주소(blob:)를 풀어 줍니다.
+  function forget(id) {
+    const key = String(id);
+    if (!urlCache.has(key)) return;
+    try { URL.revokeObjectURL(urlCache.get(key)); } catch (e) {}
+    urlCache.delete(key);
   }
 
   // 보관함에 남아 있는 모든 파일 id (사용하지 않는 파일 정리용)
@@ -102,7 +136,10 @@ window.MediaStore = (function () {
   }
 
   function clear() {
-    return run('readwrite', function (s) { return s.clear(); }).then(function () { return true; });
+    return run('readwrite', function (s) { return s.clear(); }).then(function () {
+      Array.from(urlCache.keys()).forEach(forget);
+      return true;
+    });
   }
 
   /* ---------- 사진 줄이기 ---------- */
@@ -184,6 +221,42 @@ window.MediaStore = (function () {
     });
   }
 
+  /* ---------- 참조(idb:…)를 화면 주소로 바꾸기 ---------- */
+  /**
+   * 사진 참조(`idb:<id>`) · 예전 방식(data: URL) 모두 화면에 쓸 주소로 바꿔 줍니다.
+   * 보관함에 파일이 없으면 빈 문자열을 돌려줍니다.
+   * @returns Promise<string>
+   */
+  function resolveSrc(src) {
+    if (isRef(src)) return urlOfId(idOfRef(src));
+    if (typeof src === 'string' && src) return Promise.resolve(src);
+    return Promise.resolve('');
+  }
+
+  function urlOfId(id) {
+    const key = String(id || '');
+    if (!key) return Promise.resolve('');
+    if (urlCache.has(key)) return Promise.resolve(urlCache.get(key));
+    return get(key).then(function (blob) {
+      if (!blob) return '';
+      let url = '';
+      try { url = URL.createObjectURL(blob); } catch (e) { return ''; }
+      urlCache.set(key, url);
+      return url;
+    }).catch(function () { return ''; });
+  }
+
+  /* 예전에 localStorage에 들어 있던 data: URL 사진을 보관함으로 옮길 때 씁니다. */
+  function putDataUrl(id, dataUrl) {
+    const blob = dataUrlToBlob(dataUrl);
+    if (!blob || !blob.size) return Promise.reject(new Error('사진을 읽지 못했어요'));
+    return put(id, blob);
+  }
+
+  function isEmbeddedPhoto(v) {
+    return typeof v === 'string' && /^data:image\//i.test(v) && v.length > 64;
+  }
+
   /* ---------- 상태 ---------- */
   function usage() {
     try {
@@ -200,7 +273,14 @@ window.MediaStore = (function () {
     DB_NAME: DB_NAME,
     STORE: STORE,
     IMAGE_MAX: IMAGE_MAX,
+    REF_PREFIX: REF_PREFIX,
     supported: supported,
+    isRef: isRef,
+    refOf: refOf,
+    idOfRef: idOfRef,
+    isEmbeddedPhoto: isEmbeddedPhoto,
+    resolveSrc: resolveSrc,
+    putDataUrl: putDataUrl,
     put: put,
     get: get,
     del: del,

@@ -356,7 +356,7 @@
       '<div class="set-card">' +
         '<button type="button" class="set-row" id="btn-export">' +
           '<span class="sicon">⬇️</span><span class="stext"><span class="stitle">JSON으로 백업 내보내기</span>' +
-          '<span class="ssub">일정·가계부·카드·메모·다이어리·일기·꿈·바로가기·고정 수입/지출을 파일 하나로</span></span><span class="chev">›</span>' +
+          '<span class="ssub">일정·가계부·카드·메모·다이어리·일기·꿈·바로가기·고정 수입/지출을 파일 하나로 (사진은 이 폰에만)</span></span><span class="chev">›</span>' +
         '</button>' +
         '<button type="button" class="set-row" id="btn-import">' +
           '<span class="sicon">⬆️</span><span class="stext"><span class="stitle">백업 불러오기</span>' +
@@ -385,7 +385,7 @@
         '<div class="count-cell"><b>' + c.links + '</b><span>바로가기</span></div>' +
       '</div>' +
       '<div class="info-box" style="margin-top:10px">' +
-        '저장 위치: 이 기기의 브라우저 저장소 (localStorage)<br>' +
+        '저장 위치: 글 정보는 이 기기의 브라우저 저장소(localStorage), 사진은 사진 보관함(IndexedDB)<br>' +
         '마지막 저장: ' + (saved ? UI.relTime(saved) : '아직 없음') + ' · ' + kb + ' KB' +
         (c.recurring ? '<br>고정 수입/지출 ' + c.recurring + '건 · 카테고리 ' + (Store.catList('general', 'expense').length + Store.catList('general', 'income').length) + '개' : '') +
       '</div>' +
@@ -403,9 +403,9 @@
 
       '<div class="sec-head"><h2>앱 정보</h2></div>' +
       '<div class="info-box">' +
-        '<b>나의 다이어리</b> v' + Store.APP_VERSION + '<br>' +
+        '<b>나의 다이어리</b> v' + Store.APP_VERSION + ' · 화면 캐시 v20<br>' +
         '일정 · 가계부 · 카드 · 메모 · 다이어리 · 일기 · 꿈 · 바로가기를 한곳에 모은 개인용 웹앱이에요.' +
-        '<div class="tiny">새 탭(예: 운동 기록, 카드 실적)은 js/tabs 폴더에 파일을 하나 더하면 붙일 수 있게 만들어 두었어요.</div>' +
+        '<div class="tiny">카드 혜택 캡처·꿈 사진도 일기 사진처럼 사진 보관함(IndexedDB)에 저장돼서, 카드가 아무리 많아도 저장 공간이 모자라지 않아요.</div>' +
       '</div>' +
       '<div class="app-foot">매일의 기록이 차곡차곡 쌓이기를 🌿</div>';
 

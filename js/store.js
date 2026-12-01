@@ -7,7 +7,7 @@ window.Store = (function () {
 
   const KEY = 'myDiaryApp.v1';
   const VERSION = 2;
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
 
   // 컬렉션 정의: 이름 -> 데이터 키 / 표시 이름
   const COLLECTIONS = {
@@ -72,6 +72,8 @@ window.Store = (function () {
 
   let state = blank();
   const listeners = [];
+  let lastSaveOk = true;          // 마지막 저장이 실제로 디스크에 들어갔는지
+  let lastFailNoticeAt = 0;
 
   /* ---------- 내부 도우미 ---------- */
   function uid(prefix) {
@@ -228,12 +230,27 @@ window.Store = (function () {
     state.settings.updatedAt = new Date().toISOString();
     try {
       localStorage.setItem(KEY, JSON.stringify(state));
+      lastSaveOk = true;
       return true;
     } catch (e) {
       console.warn('저장 실패', e);
+      lastSaveOk = false;
+      noticeSaveFailure(e);
       return false;
     }
   }
+
+  // 저장이 실패했을 때 조용히 넘기지 않고 꼭 알려 줍니다(너무 자주 뜨지 않게 8초에 한 번).
+  function noticeSaveFailure(e) {
+    const now = Date.now();
+    if (now - lastFailNoticeAt < 8000) return;
+    lastFailNoticeAt = now;
+    if (window.UI && typeof UI.toast === 'function') {
+      UI.toast('저장 공간이 가득 차 방금 내용을 저장하지 못했어요. 사진을 줄이거나 백업 후 정리해 주세요.', 5200);
+    }
+  }
+
+  function lastSaveOk_() { return lastSaveOk; }
 
   function all(name) {
     const c = COLLECTIONS[name];
@@ -306,18 +323,108 @@ window.Store = (function () {
   }
 
   function reset() {
-    // 일기에 붙인 사진·동영상도 함께 지웁니다(IndexedDB).
-    const mediaIds = [];
-    state.diary.entries.forEach(function (e) {
-      (Array.isArray(e.media) ? e.media : []).forEach(function (m) { if (m && m.id) mediaIds.push(m.id); });
-    });
     state = blank();
     state.settings.seeded = true; // 다시 샘플이 생기지 않도록
     save();
     notify();
-    if (mediaIds.length && window.MediaStore) {
-      window.MediaStore.delMany(mediaIds).catch(function () {});
+    // 일기 사진·동영상, 카드 혜택 캡처, 꿈 사진도 함께 지웁니다(IndexedDB).
+    if (window.MediaStore) {
+      window.MediaStore.clear().catch(function () {});
     }
+  }
+
+  /* ---------- 사진 보관함(IndexedDB) 정리 ---------- */
+  // 지금 앱 데이터가 쓰고 있는 사진 id (일기·카드·꿈)
+  function mediaIdsInUse() {
+    const ids = [];
+    const MS = window.MediaStore;
+    state.diary.entries.forEach(function (e) {
+      (Array.isArray(e.media) ? e.media : []).forEach(function (m) {
+        if (m && m.id) ids.push(String(m.id));
+      });
+    });
+    if (MS && MS.idOfRef) {
+      state.card.items.forEach(function (c) {
+        (Array.isArray(c.photos) ? c.photos : []).forEach(function (src) {
+          const id = MS.idOfRef(src);
+          if (id) ids.push(id);
+        });
+      });
+      state.dream.items.forEach(function (d) {
+        const id = MS.idOfRef(d.photo);
+        if (id) ids.push(id);
+      });
+    }
+    return ids;
+  }
+
+  /**
+   * 더 이상 쓰지 않는 사진만 보관함에서 지웁니다.
+   * (다른 카드·일기·꿈이 같은 사진을 쓰고 있으면 그대로 남깁니다)
+   */
+  function pruneMedia(ids) {
+    const MS = window.MediaStore;
+    if (!MS || !ids || !ids.length) return Promise.resolve(0);
+    const inUse = new Set(mediaIdsInUse());
+    const gone = [];
+    ids.forEach(function (id) {
+      const key = String(id || '');
+      if (key && !inUse.has(key) && gone.indexOf(key) < 0) gone.push(key);
+    });
+    if (!gone.length) return Promise.resolve(0);
+    return MS.delMany(gone).catch(function () { return 0; });
+  }
+
+  /**
+   * 예전 버전이 localStorage에 넣어 두었던 카드 혜택 캡처·꿈 사진(data: URL)을
+   * 사진 보관함(IndexedDB)으로 옮기고, localStorage에는 가벼운 참조(idb:…)만 남깁니다.
+   * · 보관함 저장이 성공한 건만 치환합니다(사진을 잃지 않도록).
+   */
+  function migrateEmbeddedPhotos() {
+    const MS = window.MediaStore;
+    if (!MS || !MS.supported() || !MS.isEmbeddedPhoto) {
+      return Promise.resolve({ moved: 0, failed: 0, left: 0 });
+    }
+
+    const jobs = [];
+    state.card.items.forEach(function (c) {
+      if (!Array.isArray(c.photos)) return;
+      c.photos.forEach(function (src, i) {
+        if (MS.isEmbeddedPhoto(src)) jobs.push({ row: c, index: i });
+      });
+    });
+    state.dream.items.forEach(function (d) {
+      if (MS.isEmbeddedPhoto(d.photo)) jobs.push({ row: d, index: -1 });
+    });
+    if (!jobs.length) return Promise.resolve({ moved: 0, failed: 0, left: 0 });
+
+    let moved = 0, failed = 0;
+    let chain = Promise.resolve();
+    jobs.forEach(function (job) {
+      chain = chain.then(function () {
+        const cur = job.index >= 0 ? job.row.photos[job.index] : job.row.photo;
+        if (!MS.isEmbeddedPhoto(cur)) return null;   // 이미 처리됨
+        const id = uid('media');
+        return MS.putDataUrl(id, cur).then(function () {
+          if (job.index >= 0) job.row.photos[job.index] = MS.refOf(id);
+          else job.row.photo = MS.refOf(id);
+          moved += 1;
+          save();                                     // 한 장씩 바로 저장해 용량을 확보
+        }).catch(function (e) {
+          failed += 1;
+          console.warn('사진을 보관함으로 옮기지 못했습니다.', e);
+        });
+      });
+    });
+
+    return chain.then(function () {
+      if (moved) {
+        save();
+        notify();
+        console.info('사진 ' + moved + '장을 사진 보관함(IndexedDB)으로 옮겼습니다.');
+      }
+      return { moved: moved, failed: failed, left: jobs.length - moved };
+    });
   }
 
   /* ---------- 다이어리 한 장(날짜별 줄노트) ---------- */
@@ -1031,6 +1138,10 @@ window.Store = (function () {
     get state() { return state; },
     load: load,
     save: save,
+    lastSaveOk: lastSaveOk_,
+    mediaIdsInUse: mediaIdsInUse,
+    pruneMedia: pruneMedia,
+    migrateEmbeddedPhotos: migrateEmbeddedPhotos,
     all: all,
     find: find,
     add: add,

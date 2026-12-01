@@ -12,6 +12,38 @@
 
   let host = null;
 
+  /* ---------- 사진 (IndexedDB 사진 보관함) ---------- */
+  // 꿈에는 사진 자체가 아니라 가벼운 참조('idb:<id>')만 남깁니다.
+  // 예전 버전에서 저장한 'data:image/…' 사진도 그대로 보입니다.
+  function isRef(v) {
+    return !!(window.MediaStore && MediaStore.isRef && MediaStore.isRef(v));
+  }
+
+  function photoTag(src, attrs, alt) {
+    const extra = attrs || '';
+    const s = String(src || '');
+    if (isRef(s)) return '<img data-media-ref="' + UI.esc(s) + '" alt="' + UI.esc(alt || '') + '" ' + extra + '>';
+    return '<img src="' + UI.esc(s) + '" alt="' + UI.esc(alt || '') + '" ' + extra + '>';
+  }
+
+  function hydratePhotos(root) {
+    const box = root || host;
+    if (!box || !window.MediaStore || !MediaStore.resolveSrc) return;
+    box.querySelectorAll('img[data-media-ref]').forEach(function (img) {
+      const ref = img.getAttribute('data-media-ref');
+      if (!ref) return;
+      img.removeAttribute('data-media-ref');
+      MediaStore.resolveSrc(ref).then(function (url) {
+        if (!url) {
+          const p = img.closest('.hero-media') || img.closest('.dc-media');
+          if (p) p.classList.add('is-broken');
+          return;
+        }
+        img.src = url;
+      }).catch(function () {});
+    });
+  }
+
   function dreams() {
     return Store.all('dream').slice().sort(function (a, b) {
       return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
@@ -35,7 +67,7 @@
     return '' +
       '<button type="button" class="dream-hero" data-id="' + d.id + '">' +
         '<div class="hero-media ' + (hasPhoto ? '' : 'no-photo') + '">' +
-          (hasPhoto ? '<img src="' + d.photo + '" alt="">' : '<span class="hero-emoji">✨</span>') +
+          (hasPhoto ? photoTag(d.photo) : '<span class="hero-emoji">✨</span>') +
         '</div>' +
         '<div class="hero-cap">' +
           '<span class="hero-badge">오늘의 꿈 · ' + UI.koDate(UI.todayISO()) + '</span>' +
@@ -51,7 +83,7 @@
     return '' +
       '<button type="button" class="dream-card" data-id="' + d.id + '">' +
         '<div class="dc-media ' + (hasPhoto ? '' : 'no-photo') + '">' +
-          (hasPhoto ? '<img src="' + d.photo + '" alt="" loading="lazy">' : '<span>✨</span>') +
+          (hasPhoto ? photoTag(d.photo, 'loading="lazy"') : '<span>✨</span>') +
         '</div>' +
         '<div class="dc-cap">' +
           '<span class="dc-title">' + UI.esc(d.title || '나의 꿈') + '</span>' +
@@ -81,6 +113,7 @@
     }
     if (window.App && App.hideFab) App.hideFab();
 
+    hydratePhotos(host);
     bind();
   }
 
@@ -97,18 +130,20 @@
 
   function openEditor(item) {
     const isNew = !item;
-    let photo = isNew ? '' : (item.photo || '');
+    // 이미 저장된 사진은 { ref }, 아직 저장 전인 새 사진은 { id, blob, url }
+    let photoItem = !isNew && item.photo ? { ref: String(item.photo) } : null;
+    const originalRef = photoItem ? photoItem.ref : '';
 
     const body = '' +
       '<div class="field">' +
         '<span class="field-label">사진</span>' +
-        '<div class="photo-box ' + (photo ? 'has-photo' : '') + '" id="photo-box">' +
-          '<img id="photo-img" alt="" ' + (photo ? 'src="' + photo + '"' : 'style="display:none"') + '>' +
-          '<div class="photo-empty" id="photo-empty" ' + (photo ? 'style="display:none"' : '') + '>📷<span>사진 고르기</span></div>' +
-          '<button type="button" class="photo-del" id="photo-del" ' + (photo ? '' : 'hidden') + '>✕</button>' +
+        '<div class="photo-box ' + (photoItem ? 'has-photo' : '') + '" id="photo-box">' +
+          '<img id="photo-img" alt="">' +
+          '<div class="photo-empty" id="photo-empty" ' + (photoItem ? 'style="display:none"' : '') + '>📷<span>사진 고르기</span></div>' +
+          '<button type="button" class="photo-del" id="photo-del" ' + (photoItem ? '' : 'hidden') + '>✕</button>' +
         '</div>' +
         '<input type="file" id="photo-input" accept="image/*" style="display:none">' +
-        '<div class="helper" id="photo-help">사진은 폰 화면에 맞게 자동으로 줄여서 저장해요. 백업 파일에도 함께 담겨요.</div>' +
+        '<div class="helper" id="photo-help">사진은 줄여서 이 폰의 사진 보관함에만 저장해요. JSON 백업 파일에는 글만 담겨요.</div>' +
       '</div>' +
       '<div class="field"><label>꿈 제목</label>' +
         '<input class="input" id="dream-title" type="text" maxlength="40" placeholder="예: 가족과 바다 여행" value="' + UI.esc(isNew ? '' : (item.title || '')) + '">' +
@@ -121,7 +156,7 @@
       '</div>';
 
     const buttons = [
-      { label: isNew ? '추가' : '저장', kind: 'primary', submit: true, onClick: function (form) {
+      { label: isNew ? '추가' : '저장', kind: 'primary', submit: true, onClick: function (form, close) {
           const title = form.querySelector('#dream-title').value.trim();
           const text = form.querySelector('#dream-text').value.trim();
           const target = form.querySelector('#dream-target').value.trim();
@@ -131,21 +166,52 @@
             UI.toast('꿈 제목을 적어 주세요');
             return false;
           }
-          if (isNew) {
-            Store.add('dream', { title: title, text: text, target: target, photo: photo });
-          } else {
-            Store.update('dream', item.id, { title: title, text: text, target: target, photo: photo });
-          }
-          render();
-          UI.toast(isNew ? '꿈을 남겼어요' : '저장했어요');
-          if (Store.storageBytes() > 4.5 * 1024 * 1024) {
-            setTimeout(function () {
-              UI.toast('저장 공간이 거의 찼어요. 사진을 줄이거나 백업 후 정리해 주세요.', 4200);
-            }, 2300);
-          }
+          saveDream({ title: title, text: text, target: target }, close);
+          return false;   // 사진 저장이 끝난 뒤 시트를 직접 닫습니다
         } },
       { label: '취소', kind: 'ghost' }
     ];
+
+    // 새 사진을 보관함(IndexedDB)에 넣은 뒤 꿈 카드를 저장합니다.
+    async function saveDream(fields, close) {
+      let ref = photoItem ? (photoItem.ref || '') : '';
+      if (photoItem && photoItem.blob && !ref) {
+        try {
+          await MediaStore.put(photoItem.id, photoItem.blob);
+          ref = MediaStore.refOf(photoItem.id);
+          photoItem.ref = ref;
+        } catch (e) {
+          console.warn('사진을 보관함에 넣지 못했습니다.', e);
+          UI.toast('사진을 저장하지 못했어요 · 저장 공간을 확인해 주세요', 4200);
+          return;
+        }
+      }
+
+      const row = Object.assign({}, fields, { photo: ref });
+      if (isNew) Store.add('dream', row);
+      else Store.update('dream', item.id, row);
+      const ok = Store.lastSaveOk();
+
+      // 사진을 바꾸거나 뺐을 때는 예전 사진을 보관함에서 정리합니다.
+      if (ok && originalRef && originalRef !== ref) {
+        Store.pruneMedia([MediaStore.idOfRef(originalRef)]);
+      }
+      if (photoItem && photoItem.url) {
+        try { URL.revokeObjectURL(photoItem.url); } catch (e) {}
+      }
+
+      close();
+      render();
+      UI.toast(ok
+        ? (isNew ? '꿈을 남겼어요' : '저장했어요')
+        : '고친 내용을 저장하지 못했어요 · 저장 공간을 확인해 주세요',
+        ok ? 2200 : 5200);
+      if (ok && Store.storageBytes() > 4.5 * 1024 * 1024) {
+        setTimeout(function () {
+          UI.toast('저장 공간이 거의 찼어요. 사진을 줄이거나 백업 후 정리해 주세요.', 4200);
+        }, 2300);
+      }
+    }
     if (!isNew) {
       buttons.splice(1, 0, { label: '삭제', kind: 'danger', keepOpen: true, onClick: function (form, closeSheet) {
         closeSheet();
@@ -156,6 +222,7 @@
           danger: true,
           onConfirm: function () {
             Store.remove('dream', item.id);
+            Store.pruneMedia([MediaStore.idOfRef(originalRef)]);
             render();
             UI.toast('삭제했어요');
           }
@@ -178,9 +245,18 @@
         const help = form.querySelector('#photo-help');
 
         function paint() {
-          if (photo) {
-            img.src = photo;
+          img.removeAttribute('data-media-ref');
+          if (photoItem) {
             img.style.display = '';
+            if (photoItem.url) {
+              img.src = photoItem.url;
+            } else if (isRef(photoItem.ref)) {
+              img.removeAttribute('src');
+              img.setAttribute('data-media-ref', photoItem.ref);
+              hydratePhotos(box);
+            } else {
+              img.src = photoItem.ref;
+            }
             empty.style.display = 'none';
             del.hidden = false;
             box.classList.add('has-photo');
@@ -192,31 +268,46 @@
             box.classList.remove('has-photo');
           }
         }
+        paint();
 
         box.addEventListener('click', function (e) {
           if (e.target === del) return;
+          if (!window.MediaStore || !MediaStore.supported()) {
+            UI.toast('이 브라우저에서는 사진을 넣을 수 없어요');
+            return;
+          }
           input.click();
         });
 
-        input.addEventListener('change', function () {
+        input.addEventListener('change', async function () {
           const file = input.files && input.files[0];
+          input.value = '';
           if (!file) return;
+          if (!window.MediaStore || !MediaStore.supported()) {
+            UI.toast('이 브라우저에서는 사진을 넣을 수 없어요');
+            return;
+          }
           help.textContent = '사진을 줄이는 중…';
-          UI.resizeImage(file, 1000, 0.72).then(function (res) {
-            photo = res.dataUrl;
+          try {
+            const res = await MediaStore.compressImage(file, 1000, 0.72);
+            const blob = res && res.blob ? res.blob : file;
+            if (!blob || !blob.size) throw new Error('사진을 읽지 못했어요');
+            if (photoItem && photoItem.url) { try { URL.revokeObjectURL(photoItem.url); } catch (e) {} }
+            photoItem = { id: Store.uid('media'), blob: blob, url: URL.createObjectURL(blob) };
             paint();
-            input.value = '';
-            help.textContent = '사진을 넣었어요 (' + UI.fmtBytes(res.bytes) + ' · ' + res.width + '×' + res.height + ')';
-          }).catch(function (err) {
-            input.value = '';
-            help.textContent = '사진은 폰 화면에 맞게 자동으로 줄여서 저장해요.';
+            help.textContent = '사진을 넣었어요 (' + UI.fmtBytes(blob.size) + (res && res.width ? ' · ' + res.width + '×' + res.height : '') + ') · 저장을 눌러야 사진이 보관돼요';
+          } catch (err) {
+            help.textContent = '사진은 줄여서 이 폰의 사진 보관함에만 저장해요.';
             UI.toast(err && err.message ? err.message : '사진을 넣지 못했어요');
-          });
+          }
         });
 
         del.addEventListener('click', function (e) {
           e.stopPropagation();
-          photo = '';
+          if (photoItem && photoItem.url) {
+            try { URL.revokeObjectURL(photoItem.url); } catch (e2) {}
+          }
+          photoItem = null;
           paint();
           help.textContent = '사진을 뺐어요. 다시 고르려면 위를 눌러 주세요.';
         });

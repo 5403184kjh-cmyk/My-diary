@@ -48,18 +48,82 @@
     return { pct: pct, remain: Math.max(0, t - cur), done: cur >= t, hasTarget: true };
   }
 
+  /* ---------- 사진 (IndexedDB 사진 보관함) ---------- */
+  // 카드에는 사진 자체가 아니라 가벼운 참조('idb:<id>')만 남깁니다.
+  // (예전 버전에서 저장한 'data:image/…' 사진도 그대로 보입니다)
+  function photoList(c) {
+    const list = Array.isArray(c && c.photos) ? c.photos : [];
+    return list.filter(function (v) { return typeof v === 'string' && v; });
+  }
+
+  function imgMarkup(src, attrs) {
+    const extra = attrs || '';
+    const s = String(src || '');
+    if (window.MediaStore && MediaStore.isRef && MediaStore.isRef(s)) {
+      return '<img data-media-ref="' + UI.esc(s) + '" alt="" ' + extra + '>';
+    }
+    return '<img src="' + UI.esc(s) + '" alt="" ' + extra + '>';
+  }
+
+  // 보관함에서 사진을 꺼내 화면에 채웁니다.
+  function hydratePhotos(root) {
+    const box = root || host;
+    if (!box || !window.MediaStore || !MediaStore.resolveSrc) return;
+    box.querySelectorAll('img[data-media-ref]').forEach(function (img) {
+      const ref = img.getAttribute('data-media-ref');
+      if (!ref) return;
+      img.removeAttribute('data-media-ref');
+      MediaStore.resolveSrc(ref).then(function (url) {
+        if (!url) {
+          const t = img.closest('.cc-thumb') || img.closest('.ep-item');
+          if (t) t.classList.add('is-broken');
+          return;
+        }
+        img.src = url;
+      }).catch(function () {});
+    });
+  }
+
+  /**
+   * 고른 사진 파일들을 사진 보관함(IndexedDB)에 넣고 참조('idb:<id>')를 돌려줍니다.
+   * localStorage에는 아무것도 넣지 않습니다.
+   */
+  async function saveFilesToMedia(files) {
+    if (!window.MediaStore || !MediaStore.supported()) {
+      throw new Error('이 브라우저에서는 사진을 저장할 수 없어요');
+    }
+    const refs = [];
+    let failed = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      try {
+        const res = await MediaStore.compressImage(f, MediaStore.IMAGE_MAX || 1400, 0.82);
+        const blob = res && res.blob ? res.blob : f;
+        if (!blob || !blob.size) throw new Error('빈 파일');
+        const id = Store.uid('media');
+        await MediaStore.put(id, blob);
+        refs.push(MediaStore.refOf(id));
+      } catch (e) {
+        failed++;
+        console.warn('사진을 보관함에 넣지 못했습니다.', e);
+      }
+    }
+    if (!refs.length) throw new Error(failed ? '사진을 저장하지 못했어요' : '사진이 없어요');
+    return refs;
+  }
+
   /* ---------- 카드 한 장 ---------- */
   function cardHTML(c) {
     const p = progressOf(c);
     const color = colorOf(c);
-    const photos = c.photos || [];
+    const photos = photoList(c);
     const metaBits = [];
     if (c.payDay) metaBits.push('결제일 ' + UI.esc(c.payDay));
     if (c.expiry) metaBits.push('만기 ' + UI.esc(c.expiry));
 
     const thumbs = photos.map(function (src, i) {
       return '<button type="button" class="cc-thumb" data-photo="' + i + '" aria-label="혜택 캡처 ' + (i + 1) + ' 크게 보기">' +
-        '<img src="' + src + '" alt="" loading="lazy">' +
+        imgMarkup(src, 'loading="lazy"') +
       '</button>';
     }).join('');
 
@@ -118,6 +182,7 @@
     }
     if (window.App && App.showFab) App.showFab({ label: '카드', onClick: function () { openEditor(null); } });
 
+    hydratePhotos(host);
     bind();
   }
 
@@ -142,21 +207,29 @@
 
       const file = el.querySelector('.cc-file');
       if (file) {
-        file.addEventListener('change', function () {
+        file.addEventListener('change', async function () {
           const files = Array.prototype.slice.call(file.files || []);
+          file.value = '';
           if (!files.length) return;
           UI.toast(files.length + '장을 넣는 중…');
-          resizeAll(files).then(function (urls) {
+          try {
+            const refs = await saveFilesToMedia(files);
             const cur = Store.find('card', id);
-            file.value = '';
-            if (!cur) return;
-            Store.update('card', id, { photos: (cur.photos || []).concat(urls) });
+            if (!cur) {
+              // 그사이 카드가 지워졌으면 방금 담은 사진만 정리합니다.
+              Store.pruneMedia(refs.map(MediaStore.idOfRef));
+              return;
+            }
+            Store.update('card', id, { photos: photoList(cur).concat(refs) });
             render();
-            UI.toast(urls.length + '장을 담았어요');
-          }).catch(function () {
-            file.value = '';
-            UI.toast('사진을 넣지 못했어요');
-          });
+            if (!Store.lastSaveOk()) {
+              UI.toast('사진은 담았지만 목록을 저장하지 못했어요. 저장 공간을 확인해 주세요', 4200);
+            } else {
+              UI.toast(refs.length + '장을 담았어요');
+            }
+          } catch (e) {
+            UI.toast(e && e.message ? e.message : '사진을 넣지 못했어요');
+          }
         });
       }
 
@@ -165,25 +238,9 @@
           e.stopPropagation();
           const cur = Store.find('card', id);
           if (!cur) return;
-          openLightbox(cur.photos || [], Number(b.dataset.photo), cur.name || '');
+          openLightbox(photoList(cur), Number(b.dataset.photo), cur.name || '');
         });
       });
-    });
-  }
-
-  // 사진 여러 장을 줄여서 dataURL 목록으로 돌려줍니다.
-  function resizeAll(files) {
-    const out = [];
-    let i = 0;
-    return new Promise(function (resolve, reject) {
-      function next() {
-        if (i >= files.length) { resolve(out); return; }
-        UI.resizeImage(files[i++], 1400, 0.78).then(function (res) {
-          out.push(res.dataUrl);
-          next();
-        }).catch(reject);
-      }
-      next();
     });
   }
 
@@ -191,6 +248,7 @@
   function openLightbox(photos, start, title) {
     if (!photos.length) return;
     let idx = Math.max(0, Math.min(photos.length - 1, start || 0));
+    let paintSeq = 0;
 
     const box = document.createElement('div');
     box.className = 'lb';
@@ -212,10 +270,24 @@
     const count = box.querySelector('.lb-count');
 
     function paint() {
-      img.src = photos[idx];
+      const seq = ++paintSeq;
       count.textContent = (idx + 1) + ' / ' + photos.length;
       box.querySelector('.lb-prev').disabled = idx === 0;
       box.querySelector('.lb-next').disabled = idx >= photos.length - 1;
+
+      const src = photos[idx];
+      img.classList.add('is-loading');
+      MediaStore.resolveSrc(src).then(function (url) {
+        if (seq !== paintSeq) return;
+        img.classList.remove('is-loading');
+        if (!url) { img.removeAttribute('src'); return; }
+        img.src = url;
+      }).catch(function () { img.classList.remove('is-loading'); });
+
+      // 다음·이전 장을 미리 준비해 두면 넘길 때 기다리지 않아요.
+      [idx + 1, idx - 1].forEach(function (n) {
+        if (n >= 0 && n < photos.length) MediaStore.resolveSrc(photos[n]).catch(function () {});
+      });
     }
 
     function close() {
@@ -284,7 +356,10 @@
   function openEditor(card) {
     const isNew = !card;
     let color = isNew ? ISSUERS[0].color : colorOf(card);
-    let photos = isNew ? [] : (card.photos || []).slice();
+    const originalRefs = isNew ? [] : photoList(card).slice();
+    // 이미 저장된 사진은 { ref }, 아직 저장 전인 새 사진은 { id, blob, url }
+    let photoItems = originalRefs.map(function (r) { return { ref: r }; });
+    const pendingUrls = [];
 
     const body = '' +
       '<div class="field">' +
@@ -324,15 +399,15 @@
       '<div class="field"><label>혜택 · 주의사항 메모</label>' +
         '<textarea class="input" id="card-benefit" rows="4" maxlength="600" placeholder="예: 여행·숙박 5% 적립, 해외 결제 수수료 무료 · 실적 30만원">' + UI.esc(isNew ? '' : (card.benefits || '')) + '</textarea>' +
       '</div>' +
-      '<div class="field"><span class="field-label">혜택 캡처 (' + photos.length + '장)</span>' +
+      '<div class="field"><span class="field-label" id="photo-count-label">혜택 캡처 (' + photoItems.length + '장)</span>' +
         '<div class="edit-photos" id="edit-photos"></div>' +
         '<button type="button" class="mini-btn terra" id="add-photos">📷 사진 여러 장 넣기</button>' +
         '<input type="file" id="photo-input" accept="image/*" multiple hidden>' +
-        '<div class="helper">사진은 폰 화면에 맞게 자동으로 줄여서 저장하고, 백업 파일에도 함께 담겨요.</div>' +
+        '<div class="helper">사진은 줄여서 이 폰의 사진 보관함에만 저장해요(용량은 걱정하지 않아도 돼요). JSON 백업 파일에는 글만 담기고 사진은 담기지 않아요.</div>' +
       '</div>';
 
     const buttons = [
-      { label: isNew ? '추가' : '저장', kind: 'primary', submit: true, onClick: function (form) {
+      { label: isNew ? '추가' : '저장', kind: 'primary', submit: true, onClick: function (form, close) {
           const name = form.querySelector('#card-name').value.trim();
           const issuer = form.querySelector('#card-issuer').value.trim();
           if (!name) { form.querySelector('#card-name').focus(); UI.toast('카드 이름을 적어 주세요'); return false; }
@@ -344,16 +419,56 @@
             current: UI.parseAmount(form.querySelector('#card-current').value),
             payDay: form.querySelector('#card-pay').value.trim(),
             expiry: form.querySelector('#card-exp').value.trim(),
-            benefits: form.querySelector('#card-benefit').value.trim(),
-            photos: photos
+            benefits: form.querySelector('#card-benefit').value.trim()
           };
-          if (isNew) Store.add('card', row);
-          else Store.update('card', card.id, row);
-          render();
-          UI.toast(isNew ? '카드를 담았어요' : '저장했어요');
+          commit(row, close);
+          return false;   // 사진 저장이 끝난 뒤 시트를 직접 닫습니다
         } },
       { label: '취소', kind: 'ghost' }
     ];
+
+    // 새 사진을 보관함(IndexedDB)에 넣은 뒤 카드를 저장합니다.
+    async function commit(row, close) {
+      const pending = photoItems.filter(function (p) { return p.blob && !p.ref; });
+      try {
+        for (let i = 0; i < pending.length; i++) {
+          const p = pending[i];
+          if (!p.ref) {
+            await MediaStore.put(p.id, p.blob);
+            p.ref = MediaStore.refOf(p.id);
+          }
+        }
+      } catch (e) {
+        console.warn('사진을 보관함에 넣지 못했습니다.', e);
+        const made = pending.map(function (p) { return p.ref; }).filter(Boolean);
+        if (made.length) {
+          Store.pruneMedia(made.map(MediaStore.idOfRef));
+          pending.forEach(function (p) { p.ref = ''; });
+        }
+        UI.toast('사진을 저장하지 못했어요 · 저장 공간을 확인해 주세요', 4200);
+        return;
+      }
+
+      row.photos = photoItems.map(function (p) { return p.ref; }).filter(Boolean);
+      if (isNew) Store.add('card', row);
+      else Store.update('card', card.id, row);
+      const ok = Store.lastSaveOk();
+
+      // 더 이상 쓰지 않는 사진은 보관함에서 정리합니다.
+      const removed = originalRefs.filter(function (r) { return row.photos.indexOf(r) < 0; });
+      if (ok && removed.length) Store.pruneMedia(removed.map(MediaStore.idOfRef));
+
+      pendingUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+      pendingUrls.length = 0;
+      close();
+      render();
+      UI.toast(ok
+        ? (isNew ? '카드를 담았어요' : '저장했어요')
+        : (isNew ? '카드는 담았지만 저장하지 못했어요 · 저장 공간을 확인해 주세요'
+                 : '고친 내용을 저장하지 못했어요 · 저장 공간을 확인해 주세요'),
+        ok ? 2200 : 5200);
+    }
+
     if (!isNew) {
       buttons.splice(1, 0, { label: '삭제', kind: 'danger', keepOpen: true, onClick: function (form, closeSheet) {
         closeSheet();
@@ -364,6 +479,7 @@
           danger: true,
           onConfirm: function () {
             Store.remove('card', card.id);
+            Store.pruneMedia(photoList(card).map(MediaStore.idOfRef));
             render();
             UI.toast('지웠어요');
           }
@@ -413,36 +529,69 @@
         UI.bindAmount(form.querySelector('#card-current'));
 
         function paintPhotos() {
-          photoBox.innerHTML = photos.length ? photos.map(function (src, i) {
-            return '<div class="ep-item"><img src="' + src + '" alt=""><button type="button" class="ep-del" data-del="' + i + '" aria-label="사진 빼기">✕</button></div>';
-          }).join('') : '<div class="ep-empty">아직 캡처가 없어요</div>';
+          if (!photoItems.length) {
+            photoBox.innerHTML = '<div class="ep-empty">아직 캡처가 없어요</div>';
+          } else {
+            photoBox.innerHTML = photoItems.map(function (p, i) {
+              const src = p.url || p.ref || '';
+              return '<div class="ep-item">' + imgMarkup(src, '') +
+                '<button type="button" class="ep-del" data-del="' + i + '" aria-label="사진 빼기">✕</button></div>';
+            }).join('');
+            hydratePhotos(photoBox);
+          }
           photoBox.querySelectorAll('[data-del]').forEach(function (b) {
             b.addEventListener('click', function () {
-              photos.splice(Number(b.dataset.del), 1);
+              const i = Number(b.dataset.del);
+              const gone = photoItems.splice(i, 1)[0];
+              if (gone && gone.url) {
+                pendingUrls.splice(pendingUrls.indexOf(gone.url), 1);
+                try { URL.revokeObjectURL(gone.url); } catch (e) {}
+              }
               paintPhotos();
             });
           });
           const label = form.querySelector('#add-photos');
-          if (label) label.textContent = '📷 사진 ' + (photos.length ? '더 ' : '') + '넣기 (' + photos.length + '장)';
+          if (label) label.textContent = '📷 사진 ' + (photoItems.length ? '더 ' : '') + '넣기 (' + photoItems.length + '장)';
+          const countLabel = form.querySelector('#photo-count-label');
+          if (countLabel) countLabel.textContent = '혜택 캡처 (' + photoItems.length + '장)';
         }
         paintPhotos();
 
-        form.querySelector('#add-photos').addEventListener('click', function () { fileInput.click(); });
-        fileInput.addEventListener('change', function () {
+        form.querySelector('#add-photos').addEventListener('click', function () {
+          if (!window.MediaStore || !MediaStore.supported()) {
+            UI.toast('이 브라우저에서는 사진을 넣을 수 없어요');
+            return;
+          }
+          fileInput.click();
+        });
+        fileInput.addEventListener('change', async function () {
           const files = Array.prototype.slice.call(fileInput.files || []);
+          fileInput.value = '';
           if (!files.length) return;
+          if (!window.MediaStore || !MediaStore.supported()) {
+            UI.toast('이 브라우저에서는 사진을 넣을 수 없어요');
+            return;
+          }
           const label = form.querySelector('#add-photos');
           if (label) label.textContent = '사진 줄이는 중…';
-          resizeAll(files).then(function (urls) {
-            photos = photos.concat(urls);
-            fileInput.value = '';
-            paintPhotos();
-            UI.toast(urls.length + '장을 넣었어요');
-          }).catch(function () {
-            fileInput.value = '';
-            paintPhotos();
-            UI.toast('사진을 넣지 못했어요');
-          });
+          let failed = 0;
+          for (let i = 0; i < files.length; i++) {
+            try {
+              const res = await MediaStore.compressImage(files[i], MediaStore.IMAGE_MAX || 1400, 0.82);
+              const blob = res && res.blob ? res.blob : files[i];
+              if (!blob || !blob.size) throw new Error('빈 파일');
+              const url = URL.createObjectURL(blob);
+              pendingUrls.push(url);
+              photoItems.push({ id: Store.uid('media'), blob: blob, url: url });
+            } catch (e) {
+              failed++;
+              console.warn('사진을 넣지 못했습니다.', e);
+            }
+          }
+          paintPhotos();
+          if (failed && failed === files.length) UI.toast('사진을 넣지 못했어요');
+          else if (failed) UI.toast(failed + '장은 넣지 못했어요');
+          else UI.toast(files.length + '장을 넣었어요');
         });
       }
     });
