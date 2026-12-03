@@ -31,6 +31,12 @@
   let query = '';                 // 검색어
   let resizeTimer = null;
   let lastWidth = window.innerWidth;  // 마지막으로 확인한 창 너비
+  let monthOpen = (function () {
+    try { return localStorage.getItem('myDiaryApp.calMonthOpen') !== '0'; } catch (e) { return true; }
+  })();
+  let dayTurning = false;          // 하루 넘기는 애니메이션 중인지
+  let swipedAt = 0;                // 방금 스와이프했는지(그 아래 클릭은 무시)
+  let flashId = '';                // 방금 저장한 일정 — 타임라인에서 잠깐 반짝입니다
 
   /* ---------- 달력 막대 색 ---------- */
   // 따로 고른 색이 없으면 제목으로 다섯 가지만 나눕니다.
@@ -172,6 +178,42 @@
       if (ta !== tb) { if (!ta) return 1; if (!tb) return -1; return ta.localeCompare(tb, 'ko'); }
       return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
     });
+  }
+
+  /* ---------- 시간(타임라인 위치) ---------- */
+  // 저장된 time 값을 ‘몇 분’으로 읽습니다. 시간이 아니면 null → 위쪽 ‘종일·시간 미지정’ 칸으로.
+  //   '02:00' · '2:30' · '오후 2시' · '14시' · '1' → 분 / '' · '3번' · '아침' → null
+  function hhmm(apRaw, h, mi) {
+    const ap = String(apRaw || '').toLowerCase();
+    if (!(h >= 0 && h <= 23) || !(mi >= 0 && mi <= 59)) return null;
+    if ((ap === '오후' || ap === 'pm') && h < 12) h += 12;
+    if ((ap === '오전' || ap === 'am') && h === 12) h = 0;
+    return h * 60 + mi;
+  }
+
+  function parseTime(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return null;
+    let m = /(오전|오후|am|pm)?\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/i.exec(s);
+    if (m) return hhmm(m[1], Number(m[2]), Number(m[3]));
+    m = /(오전|오후|am|pm)?\s*(\d{1,2})\s*(?:시|時)/i.exec(s);
+    if (m) {
+      const rest = s.slice(m.index + m[0].length);
+      const mm = /(\d{1,2})\s*분/.exec(rest);
+      return hhmm(m[1], Number(m[2]), mm ? Number(mm[1]) : 0);
+    }
+    if (/^\d{1,2}$/.test(s)) return hhmm('', Number(s), 0);
+    return null;
+  }
+
+  function minutesOf(it) { return parseTime(it && it.time); }
+
+  // 구글 캘린더처럼 ‘오전 12시 … 오후 11시’
+  function timeLabel(h) {
+    if (h === 0) return '오전 12시';
+    if (h < 12) return '오전 ' + h + '시';
+    if (h === 12) return '오후 12시';
+    return '오후 ' + (h - 12) + '시';
   }
 
   function setMode(m) {
@@ -458,9 +500,11 @@
     }
 
     return '' +
-      '<section class="cal">' +
+      '<section class="cal' + (monthOpen ? '' : ' is-fold') + '">' +
         '<div class="cal-head">' +
-          '<div class="cal-title">' + UI.koMonth(ym) + '</div>' +
+          '<button type="button" class="cal-title" data-cal-fold aria-expanded="' + (monthOpen ? 'true' : 'false') + '" aria-label="월간 달력 ' + (monthOpen ? '접기' : '펼치기') + '">' +
+            UI.koMonth(ym) + '<span class="cal-caret">' + (monthOpen ? '▾' : '▸') + '</span>' +
+          '</button>' +
           '<div class="cal-nav">' +
             '<div class="cal-view-seg" role="group" aria-label="달력 보기 방식">' +
               '<button type="button" data-calview="bar" class="' + (chipMode === 'bar' ? 'is-on' : '') + '" aria-label="막대 보기" aria-pressed="' + (chipMode === 'bar') + '">▤</button>' +
@@ -471,12 +515,13 @@
             '<button type="button" class="today-btn" data-nav="today">오늘</button>' +
           '</div>' +
         '</div>' +
-        '<div class="cal-grid">' +
-          ['일', '월', '화', '수', '목', '금', '토'].map(function (w, i) {
-            return '<div class="cal-dow ' + (i === 0 ? 'sun' : i === 6 ? 'sat' : '') + '">' + w + '</div>';
-          }).join('') +
-          cells +
-        '</div>' +
+        (monthOpen ?
+          '<div class="cal-grid">' +
+            ['일', '월', '화', '수', '목', '금', '토'].map(function (w, i) {
+              return '<div class="cal-dow ' + (i === 0 ? 'sun' : i === 6 ? 'sat' : '') + '">' + w + '</div>';
+            }).join('') +
+            cells +
+          '</div>' : '') +
       '</section>';
   }
 
@@ -503,26 +548,94 @@
       '</div>';
   }
 
-  function calendarViewHTML() {
-    const today = UI.todayISO();
-    const list = sortItems(itemsOf(selected));
-    const done = list.filter(function (x) { return x.done; }).length;
-    const rel = selected === today ? '오늘' : (selected === UI.isoAdd(today, 1) ? '내일' : (selected === UI.isoAdd(today, -1) ? '어제' : ''));
+  /* ---------- 일간 타임라인 (구글 캘린더식) ---------- */
+  // 색은 월간 달력 막대와 똑같이 colorVars()를 씁니다(직접 고른 색 → 자동 규칙 색).
+  function cardHTML(it, opts) {
+    const m = minutesOf(it);
+    const showTime = !!(opts && opts.showTime && it.time) && (m == null || m % 60 !== 0);
+    const meta = [];
+    if (showTime) meta.push(UI.esc(it.time));
+    if (it.star) meta.push('★');
+    return '<div class="dv-card' + (it.done ? ' is-done' : '') + '" data-id="' + it.id + '" style="' + colorVars(it) + '">' +
+      '<button type="button" class="dv-ck" data-act="toggle" aria-label="완료 표시" aria-pressed="' + (it.done ? 'true' : 'false') + '">' + ICON.check + '</button>' +
+      '<button type="button" class="dv-card-main" data-act="edit" aria-label="' + UI.esc(it.text || '(제목 없음)') + ' 수정">' +
+        '<span class="dv-ct">' + UI.esc(it.text || '(제목 없음)') + '</span>' +
+        (meta.length ? '<span class="dv-cm">' + meta.join(' · ') + '</span>' : '') +
+      '</button>' +
+    '</div>';
+  }
 
-    return '' +
-      calendarHTML() +
-      '<div class="day-head">' +
-        '<h2>' + UI.koDate(selected) + (rel ? '<span>' + rel + '</span>' : '') + '</h2>' +
-        (list.length ? '<div class="progress">' + done + '/' + list.length + ' 완료</div>' : '') +
+  function dayBarHTML() {
+    const d = UI.parseISO(selected);
+    const today = UI.todayISO();
+    const rel = selected === today ? '오늘' : (selected === UI.isoAdd(today, 1) ? '내일' : (selected === UI.isoAdd(today, -1) ? '어제' : ''));
+    const list = itemsOf(selected);
+    const done = list.filter(function (x) { return x.done; }).length;
+    const sub = [];
+    if (rel) sub.push(rel);
+    sub.push(list.length ? '일정 ' + list.length + '개' + (done ? ' · ' + done + '개 완료' : '') : '일정 없음');
+    return '<div class="dv-bar" id="dv-bar">' +
+      '<button type="button" class="dv-nav" data-day="-1" aria-label="이전 날">' + ICON.left + '</button>' +
+      '<div class="dv-title">' +
+        '<div class="dv-day">' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 <span>' + UI.WEEK[d.getDay()] + '요일</span></div>' +
+        '<div class="dv-sub">' + sub.join(' · ') + '</div>' +
       '</div>' +
-      '<form class="quick-add" id="quick-add" autocomplete="off">' +
-        '<input name="text" type="text" placeholder="할 일을 적어 두세요" enterkeyhint="done" maxlength="200" aria-label="할 일 입력">' +
-        '<button type="submit" aria-label="추가">' + ICON.plus + '</button>' +
-      '</form>' +
-      '<div class="tasks" id="task-list">' +
-        (list.length ? list.map(taskHTML).join('') :
-          '<div class="empty"><span class="emo">🗓️</span>이 날의 할 일이 아직 없어요.<br>위에 적고 ＋를 눌러 보세요.</div>') +
+      '<button type="button" class="dv-nav" data-day="1" aria-label="다음 날">' + ICON.right + '</button>' +
+      '<button type="button" class="dv-today" data-day="today">오늘</button>' +
+      '<button type="button" class="dv-add" data-add="new" aria-label="할 일 추가">' + ICON.plus + '</button>' +
+    '</div>';
+  }
+
+  function allDayHTML(list) {
+    const cards = list.map(function (it) { return cardHTML(it, { showTime: true }); }).join('');
+    return '<div class="dv-allday">' +
+      '<div class="dv-ad-head">' +
+        '<span>종일 · 시간 미지정</span>' +
+        '<button type="button" class="dv-ad-add" data-add="none" aria-label="시간 없이 할 일 추가">' + ICON.plus + '</button>' +
+      '</div>' +
+      (cards ? '<div class="dv-ad-list">' + cards + '</div>'
+             : '<button type="button" class="dv-ad-empty" data-add="none">시간을 비워 두면 이곳에 모여요 · 눌러서 추가</button>') +
+    '</div>';
+  }
+
+  function timelineHTML(list) {
+    const groups = [];
+    const allday = [];
+    for (let h = 0; h < 24; h++) groups.push([]);
+    list.forEach(function (it) {
+      const m = minutesOf(it);
+      if (m == null) allday.push(it);
+      else groups[Math.floor(m / 60)].push(it);
+    });
+    groups.forEach(function (g) {
+      g.sort(function (a, b) {
+        return (minutesOf(a) - minutesOf(b)) || String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+      });
+    });
+    allday.sort(function (a, b) {
+      if (!!a.done !== !!b.done) return a.done ? 1 : -1;
+      if (!!a.star !== !!b.star) return a.star ? -1 : 1;
+      return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+    });
+
+    let rows = '';
+    for (let h = 0; h < 24; h++) {
+      const g = groups[h];
+      rows += '<div class="dv-row' + (g.length ? ' has-items' : '') + '" data-hour="' + h + '">' +
+        '<button type="button" class="dv-time" data-hour="' + h + '" aria-label="' + timeLabel(h) + '에 할 일 추가">' + timeLabel(h) + '</button>' +
+        '<div class="dv-slot" data-hour="' + h + '">' + g.map(function (it) { return cardHTML(it, { showTime: true }); }).join('') + '</div>' +
       '</div>';
+    }
+
+    return allDayHTML(allday) +
+      '<div class="dv-grid" id="dv-grid">' + rows + '</div>' +
+      '<p class="dv-hint">빈 시간 칸을 누르면 그 시간으로 바로 적을 수 있어요 · 좌우로 넘기면 하루씩 이동해요</p>';
+  }
+
+  function calendarViewHTML() {
+    const list = sortItems(itemsOf(selected));
+    return calendarHTML() +
+      '<div class="day-view" id="day-view" data-date="' + selected + '">' + dayBarHTML() + timelineHTML(list) + '</div>';
   }
 
   /* ---------- 그리기 ---------- */
@@ -542,11 +655,10 @@
       bindPaper();
     } else {
       const list = sortItems(itemsOf(selected));
-      const todayCount = itemsOf(today).filter(function (x) { return !x.done; }).length;
       if (window.App && App.setSubtitle) {
-        App.setSubtitle(UI.koDateFull(today) + ' · 오늘 할 일 ' + todayCount + '개');
+        App.setSubtitle(UI.koDate(selected) + (selected === today ? ' · 오늘' : '') + ' · 일정 ' + list.length + '개');
       }
-      bindCalendar(list);
+      bindCalendarView(list);
     }
 
     host.querySelectorAll('[data-mode]').forEach(function (b) {
@@ -554,6 +666,18 @@
     });
 
     bindSearch();
+    flashCard();
+  }
+
+  // 방금 저장한 일정이 타임라인 어디로 갔는지 잠깐 보여 줍니다.
+  function flashCard() {
+    if (!flashId) return;
+    const el = host && host.querySelector('.dv-card[data-id="' + flashId + '"]');
+    flashId = '';
+    if (!el) return;
+    el.classList.add('is-flash');
+    try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+    setTimeout(function () { el.classList.remove('is-flash'); }, 1800);
   }
 
   /* ---------- 검색 ---------- */
@@ -682,11 +806,11 @@
       try { localStorage.setItem('myDiaryApp.scheduleMode', mode); } catch (e) {}
       query = '';
       render();
-      window.scrollTo(0, 0);
-      const head = host.querySelector('.day-head');
-      if (head) {
-        head.classList.add('is-flash');
-        setTimeout(function () { head.classList.remove('is-flash'); }, 1600);
+      scrollToDayView();
+      const bar = host.querySelector('#dv-bar');
+      if (bar) {
+        bar.classList.add('is-flash');
+        setTimeout(function () { bar.classList.remove('is-flash'); }, 1600);
       }
     } else if (kind === 'page') {
       selected = date;
@@ -755,10 +879,12 @@
     paintSearch(query);
   }
 
-  function bindCalendar(list) {
+  function bindCalendarView(list) {
     const cal = host.querySelector('.cal');
     if (cal) {
       cal.addEventListener('click', function (e) {
+        const fold = e.target.closest('[data-cal-fold]');
+        if (fold) { setMonthOpen(!monthOpen); return; }
         const view = e.target.closest('[data-calview]');
         if (view) { setChipMode(view.dataset.calview); return; }
         const nav = e.target.closest('[data-nav]');
@@ -777,55 +903,14 @@
         }
         const cell = e.target.closest('[data-date]');
         if (cell) {
-          const hasMore = !!cell.querySelector('.cal-more');
           selected = cell.dataset.date;
           render();
-          // ‘+N’을 눌렀을 때는 그날 일정 전체를 바로 볼 수 있게 목록으로 내려 줍니다.
-          if (hasMore) {
-            const head = host.querySelector('.day-head');
-            if (head) { try { head.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (err) {} }
-          }
+          scrollToDayView();
         }
       });
     }
 
-    const form = host.querySelector('#quick-add');
-    if (form) {
-      form.addEventListener('submit', function (e) {
-        e.preventDefault();
-        const input = form.querySelector('input[name="text"]');
-        const text = input.value.trim();
-        if (!text) { input.focus(); UI.toast('할 일을 먼저 적어 주세요'); return; }
-        Store.add('schedule', { date: selected, text: text, done: false, star: false, time: '' });
-        render();
-        const again = host.querySelector('#quick-add input');
-        if (again) again.focus({ preventScroll: true });
-      });
-    }
-
-    const listEl = host.querySelector('#task-list');
-    if (listEl) {
-      listEl.addEventListener('click', function (e) {
-        const row = e.target.closest('.task');
-        if (!row) return;
-        const id = row.dataset.id;
-        const actEl = e.target.closest('[data-act]');
-        if (!actEl) return;
-        const act = actEl.dataset.act;
-        const item = Store.find('schedule', id);
-        if (!item) return;
-
-        if (act === 'toggle') {
-          Store.update('schedule', id, { done: !item.done });
-          render();
-        } else if (act === 'star') {
-          Store.update('schedule', id, { star: !item.star });
-          render();
-        } else if (act === 'edit') {
-          openEditor(item);
-        }
-      });
-    }
+    bindDayView();
 
     const sampleBtn = host.querySelector('[data-act="clear-sample"]');
     if (sampleBtn) {
@@ -846,9 +931,127 @@
     }
   }
 
+  /* ---------- 일간 보기: 접기·하루 넘기기·빈 칸 추가 ---------- */
+  function setMonthOpen(open) {
+    monthOpen = !!open;
+    try { localStorage.setItem('myDiaryApp.calMonthOpen', monthOpen ? '1' : '0'); } catch (e) {}
+    render();
+  }
+
+  // 달력(또는 한 달 위)이 위로 올라가고 일간 타임라인이 화면에 들어오게 합니다.
+  function scrollToDayView() {
+    const el = host && host.querySelector('#day-view');
+    if (!el) return;
+    const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 74);
+    try { window.scrollTo({ top: top, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, top); }
+  }
+
+  function dayGo(step) {
+    if (dayTurning) return;
+    let dir = 1, next;
+    if (step === 'today') {
+      const t = UI.todayISO();
+      if (selected === t) { UI.toast('오늘 날짜예요'); return; }
+      dir = UI.parseISO(t) > UI.parseISO(selected) ? 1 : -1;
+      next = t;
+    } else {
+      dir = Number(step) < 0 ? -1 : 1;
+      next = UI.isoAdd(selected, dir);
+    }
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const dv = host && host.querySelector('#day-view');
+    const prevTop = dv ? dv.getBoundingClientRect().top : null;
+    const apply = function () {
+      selected = next;
+      ym = UI.ymOf(next);      // 달이 바뀌면 위 달력·월 표시도 같이 따라갑니다
+      render();
+      const v2 = host && host.querySelector('#day-view');
+      // 달력 줄 수가 달라져도 보고 있던 일간 화면이 같은 자리에 있게 합니다.
+      if (v2 && prevTop != null && prevTop < window.innerHeight) {
+        const diff = v2.getBoundingClientRect().top - prevTop;
+        if (Math.abs(diff) > 1) window.scrollBy(0, diff);
+      }
+      if (v2 && !reduce) {
+        v2.classList.add(dir > 0 ? 'dv-in-next' : 'dv-in-prev');
+        setTimeout(function () { v2.classList.remove('dv-in-next', 'dv-in-prev'); }, 220);
+      }
+      dayTurning = false;
+    };
+    if (!dv || reduce) { apply(); return; }
+    dayTurning = true;
+    dv.classList.add(dir > 0 ? 'dv-out-next' : 'dv-out-prev');
+    setTimeout(apply, 125);
+  }
+
+  function bindDayView() {
+    const dv = host.querySelector('#day-view');
+    if (!dv) return;
+
+    dv.addEventListener('click', function (e) {
+      if (Date.now() - swipedAt < 450) return;   // 넘기는 동작 끝의 클릭은 무시
+      const nav = e.target.closest('[data-day]');
+      if (nav) { dayGo(nav.dataset.day); return; }
+      if (e.target.closest('[data-add]')) { openEditor(null, { date: selected, time: '' }); return; }
+
+      const card = e.target.closest('.dv-card');
+      if (card) {
+        const id = card.dataset.id;
+        const item = Store.find('schedule', id);
+        if (!item) return;
+        const actEl = e.target.closest('[data-act]');
+        if (actEl && actEl.dataset.act === 'toggle') {
+          Store.update('schedule', id, { done: !item.done });
+          render();
+        } else if (!actEl || actEl.dataset.act === 'edit') {
+          openEditor(item);
+        }
+        return;
+      }
+
+      const slot = e.target.closest('[data-hour]');
+      if (slot) {
+        const h = Math.max(0, Math.min(23, Number(slot.dataset.hour)));
+        openEditor(null, { date: selected, time: pad(h) + ':00' });
+      }
+    });
+
+    // 좌우로 넘겨 하루씩 (종이 다이어리와 같은 방식, 세로 스크롤은 그대로)
+    let sx = 0, sy = 0, tracking = false, moved = false;
+    dv.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) { tracking = false; return; }
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+      tracking = true; moved = false;
+    }, { passive: true });
+    dv.addEventListener('touchmove', function (e) {
+      if (!tracking) return;
+      const dx = e.touches[0].clientX - sx;
+      const dy = e.touches[0].clientY - sy;
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        moved = true;
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
+    const endSwipe = function (e) {
+      if (!tracking) return;
+      tracking = false;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t || !moved) return;
+      const dx = t.clientX - sx, dy = t.clientY - sy;
+      if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        swipedAt = Date.now();      // 넘긴 손가락이 카드 클릭으로 이어지지 않게
+        dayGo(dx < 0 ? 1 : -1);
+      }
+    };
+    dv.addEventListener('touchend', endSwipe);
+    dv.addEventListener('touchcancel', function () { tracking = false; });
+  }
+
   /* ---------- 할 일 수정 시트 ---------- */
-  function openEditor(item) {
+  function openEditor(item, preset) {
     const isNew = !item;
+    preset = preset || {};
+    const initDate = isNew ? (preset.date || selected) : item.date;
+    const initTime = String(isNew ? (preset.time == null ? '' : preset.time) : (item.time || ''));
     let star = isNew ? false : !!item.star;
     let picked = isNew ? '' : String(item.color || '');
     const autoColor = colorOf({ text: (isNew ? '' : item.text) || '', color: '' });
@@ -884,16 +1087,25 @@
         'style="--cb:' + PALETTE[k].bg + ';--cf:' + PALETTE[k].fg + '" aria-label="' + (PALETTE_LABEL[k] || k) + '"></button>';
     }).join('');
 
+    const hourChips = [];
+    for (let h = 0; h < 24; h++) {
+      hourChips.push('<button type="button" data-time="' + pad(h) + ':00">' + h + '시</button>');
+    }
+
     const body = '' +
       '<div class="field"><label>할 일</label>' +
         '<input class="input task-color-input" name="text" type="text" maxlength="200" placeholder="예: 책 읽기 30분" value="' + UI.esc(isNew ? '' : item.text) + '">' +
       '</div>' +
       '<div class="field"><label>날짜</label>' +
-        '<input class="input" name="date" type="date" value="' + UI.esc(isNew ? selected : item.date) + '">' +
+        '<input class="input" name="date" type="date" value="' + UI.esc(initDate) + '">' +
       '</div>' +
-      '<div class="field"><label>시간·순번 메모 (선택)</label>' +
-        '<input class="input" name="time" type="text" maxlength="20" placeholder="예: 09:00 또는 3번" value="' + UI.esc(isNew ? '' : (item.time || '')) + '">' +
-        '<div class="helper">달력처럼 순번(1번, 2번)으로 적어도 돼요.</div>' +
+      '<div class="field"><label>시간 (타임라인 위치)</label>' +
+        '<input class="input" id="time-input" name="time" type="text" maxlength="20" placeholder="예: 02:00 — 비워 두면 종일 칸" value="' + UI.esc(initTime) + '">' +
+        '<div class="time-quick" id="time-quick">' +
+          '<button type="button" data-time="">종일</button>' + hourChips.join('') +
+        '</div>' +
+        '<div class="time-hint" id="time-hint"></div>' +
+        '<div class="helper">시간을 적으면 그 시간 줄에 놓여요. 비우거나 ‘3번’처럼 적으면 위쪽 ‘종일·시간 미지정’ 칸에 모입니다.</div>' +
       '</div>' +
       '<div class="field"><label>달력 막대 색 (선택)</label>' +
         '<div class="color-pick" id="color-pick">' +
@@ -916,9 +1128,11 @@
             return false;
           }
           if (isNew) {
-            Store.add('schedule', { date: date, text: text, time: time, star: star, done: false, color: picked });
+            const created = Store.add('schedule', { date: date, text: text, time: time, star: star, done: false, color: picked });
+            flashId = created ? created.id : '';
           } else {
             Store.update('schedule', item.id, { date: date, text: text, time: time, star: star, color: picked });
+            flashId = item.id;
           }
           selected = date;
           ym = UI.ymOf(date);
@@ -952,6 +1166,39 @@
       onMount: function (form) {
         const textInput = form.querySelector('input[name="text"]');
         paintTextInput(textInput);
+
+        // 시간 입력 + 빠른 시간 버튼: 지금 적은 시간이 타임라인 어디에 놓이는지 바로 보여 줍니다.
+        const timeInput = form.querySelector('#time-input');
+        const hint = form.querySelector('#time-hint');
+        const quick = form.querySelector('#time-quick');
+        function paintTime() {
+          const val = timeInput ? timeInput.value.trim() : '';
+          if (quick) {
+            quick.querySelectorAll('[data-time]').forEach(function (b) {
+              b.classList.toggle('is-on', (b.dataset.time || '') === val);
+            });
+          }
+          if (!hint) return;
+          const m = parseTime(val);
+          if (m == null) {
+            hint.textContent = val ? '시간으로 읽지 않아 ‘종일·시간 미지정’ 칸에 놓여요' : '‘종일·시간 미지정’ 칸에 놓여요';
+          } else {
+            const mm = m % 60;
+            hint.textContent = '→ ' + timeLabel(Math.floor(m / 60)) + (mm ? ' ' + mm + '분' : '') + ' 줄에 놓여요';
+          }
+        }
+        if (timeInput) {
+          timeInput.addEventListener('input', paintTime);
+          paintTime();
+        }
+        if (quick && timeInput) {
+          quick.addEventListener('click', function (e) {
+            const b = e.target.closest('[data-time]');
+            if (!b) return;
+            timeInput.value = b.dataset.time || '';
+            paintTime();
+          });
+        }
 
         const toggle = form.querySelector('#star-toggle');
         if (toggle) {
@@ -1002,11 +1249,12 @@
   });
 
   document.addEventListener('keydown', function (e) {
-    if (!host || mode !== 'paper') return;
+    if (!host) return;
     if (window.App && App.active !== 'schedule') return;
-    if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-    if (e.key === 'ArrowLeft') go(-1);
-    if (e.key === 'ArrowRight') go(1);
+    if (document.querySelector('#sheet-root.is-open')) return;
+    if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowLeft') { if (mode === 'paper') go(-1); else dayGo(-1); }
+    if (e.key === 'ArrowRight') { if (mode === 'paper') go(1); else dayGo(1); }
   });
 
   T.schedule = {
