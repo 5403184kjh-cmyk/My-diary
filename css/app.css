@@ -2376,3 +2376,105 @@ html.lb-open{overflow:hidden;}
   color:var(--terra-dark);font-variant-numeric:tabular-nums;
 }
 .bg-preview .bg-next{font-size:10.5px;font-weight:700;color:var(--muted);}
+
+/* ---------- 레시피 ---------- */
+.rc-filters{display:flex;gap:6px;margin:2px 0 0;}
+.rc-chip{
+  flex:1;min-width:0;height:36px;padding:0 6px;
+  border-radius:11px;border:1px solid var(--line-soft);background:var(--card);
+  display:flex;align-items:center;justify-content:center;gap:5px;
+  font-size:12px;font-weight:700;color:var(--ink-soft);
+  white-space:nowrap;
+}
+.rc-chip b{font-size:10.5px;font-weight:800;color:var(--muted);}
+.rc-chip.is-on{background:var(--terra);border-color:var(--terra);color:#fff;}
+.rc-chip.is-on b{color:rgba(255,255,255,.88);}
+
+.rc-list{display:flex;flex-direction:column;gap:10px;margin-top:10px;}
+.rc{
+  display:flex;gap:11px;align-items:stretch;
+  background:var(--card);border:1px solid var(--line-soft);border-radius:16px;
+  padding:10px;box-shadow:var(--shadow-soft);
+}
+.rc-thumb{
+  position:relative;flex:0 0 86px;width:86px;height:86px;
+  border-radius:12px;overflow:hidden;padding:0;
+  background:var(--bg-soft);border:1px solid var(--line);
+  display:grid;place-items:center;
+}
+.rc-thumb img{width:100%;height:100%;object-fit:cover;display:block;}
+.rc-thumb.is-empty{background:linear-gradient(140deg,#FDF2E6,#F6E2CD);}
+.rc-emo{font-size:30px;line-height:1;}
+.rc-n{
+  position:absolute;right:4px;bottom:4px;
+  background:rgba(43,36,28,.62);color:#fff;
+  font-size:10px;font-weight:800;border-radius:7px;padding:1px 5px;
+}
+.rc-thumb.is-broken::after{
+  content:'사진 없음';position:absolute;inset:0;display:grid;place-items:center;
+  font-size:9px;font-weight:700;color:var(--muted);background:var(--bg-soft);
+}
+.rc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;}
+.rc-top{display:flex;align-items:flex-start;gap:6px;}
+.rc-title{
+  flex:1;min-width:0;text-align:left;
+  font-size:15px;font-weight:800;letter-spacing:-.02em;line-height:1.3;
+  word-break:break-word;
+}
+.rc-state{
+  flex:none;display:inline-flex;align-items:center;gap:3px;
+  height:23px;padding:0 7px;border-radius:7px;
+  font-size:10.5px;font-weight:800;
+  background:var(--terra-soft);color:var(--terra-dark);
+}
+.rc-state.is-done{background:var(--sage-soft);color:var(--sage);}
+.rc-state svg{width:10px;height:10px;}
+.rc-sub{
+  font-size:12px;color:var(--ink-soft);line-height:1.45;
+  word-break:break-word;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.rc-sub b{font-weight:800;color:var(--muted);margin-right:3px;}
+.rc-sub.is-muted{color:#A79B8D;}
+.rc-actions{margin-top:auto;display:flex;align-items:center;gap:6px;padding-top:2px;}
+.rc-link{
+  display:inline-flex;align-items:center;gap:4px;min-width:0;
+  height:26px;padding:0 8px;border-radius:8px;
+  background:var(--bg-soft);color:var(--ink-soft);
+  font-size:11px;font-weight:700;text-decoration:none;
+}
+.rc-link span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rc-link svg{width:13px;height:13px;flex:none;}
+.rc-link.is-plain{opacity:.85;}
+.rc-mini{
+  margin-left:auto;flex:none;height:26px;padding:0 9px;border-radius:8px;
+  font-size:11px;font-weight:800;color:var(--terra);background:var(--terra-soft);
+}
+.rc-hint{margin:10px 4px 0;font-size:11px;color:var(--muted);line-height:1.5;word-break:keep-all;}
+
+/* 레시피 상세 */
+.rc-view{display:flex;flex-direction:column;gap:12px;}
+.rc-vphotos{display:flex;gap:8px;overflow-x:auto;padding:2px 0 4px;-webkit-overflow-scrolling:touch;}
+.rc-vph{flex:0 0 96px;height:96px;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--bg-soft);padding:0;}
+.rc-vph img{width:100%;height:100%;object-fit:cover;display:block;}
+.rc-vempty{padding:16px;border-radius:12px;background:var(--bg-soft);color:var(--muted);font-size:12px;text-align:center;}
+.rc-vrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.rc-vlink{
+  display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 11px;border-radius:9px;
+  background:var(--terra);color:#fff;font-size:12px;font-weight:800;text-decoration:none;
+}
+.rc-vlink svg{width:14px;height:14px;}
+.rc-vlink.is-plain{background:var(--bg-soft);color:var(--ink-soft);font-weight:700;}
+.rc-vurl{font-size:11px;color:var(--muted);word-break:break-all;}
+.rc-block h4{font-size:11.5px;font-weight:800;color:var(--muted);margin:0 0 4px;}
+.rc-block p{font-size:13.5px;line-height:1.6;color:var(--ink);word-break:break-word;}
+.rc-vdate{font-size:10.5px;color:var(--muted);}
+
+/* 레시피 담기: 상태 선택 */
+.rc-seg{display:flex;gap:6px;}
+.rc-seg button{
+  flex:1;height:40px;border-radius:11px;
+  border:1px solid var(--line);background:#fff;
+  font-size:13px;font-weight:700;color:var(--ink-soft);
+}
+.rc-seg button.is-on{background:var(--terra);border-color:var(--terra);color:#fff;}

@@ -7,7 +7,7 @@ window.Store = (function () {
 
   const KEY = 'myDiaryApp.v1';
   const VERSION = 2;
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.7.0';
 
   // 컬렉션 정의: 이름 -> 데이터 키 / 표시 이름
   const COLLECTIONS = {
@@ -18,6 +18,7 @@ window.Store = (function () {
     page: { key: 'items', label: '다이어리' },
     diary: { key: 'entries', label: '일기' },
     dream: { key: 'items', label: '꿈' },
+    recipe: { key: 'items', label: '레시피' },
     links: { key: 'items', label: '바로가기' },
     recurring: { key: 'items', label: '고정 수입/지출' }
   };
@@ -54,6 +55,7 @@ window.Store = (function () {
       page: { items: [] },
       diary: { entries: [] },
       dream: { items: [] },
+      recipe: { items: [] },
       links: { items: [] },
       recurring: { items: [] },
       settings: {
@@ -355,6 +357,14 @@ window.Store = (function () {
         if (id) ids.push(id);
       });
     }
+    if (MS && MS.idOfRef) {
+      state.recipe.items.forEach(function (r) {
+        (Array.isArray(r.photos) ? r.photos : []).forEach(function (src) {
+          const id = MS.idOfRef(src);
+          if (id) ids.push(id);
+        });
+      });
+    }
     return ids;
   }
 
@@ -395,6 +405,12 @@ window.Store = (function () {
     });
     state.dream.items.forEach(function (d) {
       if (MS.isEmbeddedPhoto(d.photo)) jobs.push({ row: d, index: -1 });
+    });
+    state.recipe.items.forEach(function (r) {
+      if (!Array.isArray(r.photos)) return;
+      r.photos.forEach(function (src, i) {
+        if (MS.isEmbeddedPhoto(src)) jobs.push({ row: r, index: i });
+      });
     });
     if (!jobs.length) return Promise.resolve({ moved: 0, failed: 0, left: 0 });
 
@@ -863,6 +879,7 @@ window.Store = (function () {
         page: state.page,
         diary: state.diary,
         dream: state.dream,
+        recipe: state.recipe,
         links: state.links,
         recurring: state.recurring,
         settings: state.settings

@@ -8,7 +8,7 @@
 
   function countOf(payload) {
     const src = payload && payload.data ? payload.data : payload;
-    const out = { schedule: 0, finance: 0, card: 0, memo: 0, page: 0, diary: 0, dream: 0, links: 0, recurring: 0 };
+    const out = { schedule: 0, finance: 0, card: 0, memo: 0, page: 0, diary: 0, dream: 0, recipe: 0, links: 0, recurring: 0 };
     if (!src || typeof src !== 'object') return out;
     Object.keys(out).forEach(function (k) {
       const key = Store.COLLECTIONS[k].key;
@@ -310,14 +310,14 @@
   function askImport(payload) {
     const c = countOf(payload);
     const cats = catCountOf(payload);
-    const total = c.schedule + c.finance + c.card + c.memo + c.page + c.diary + c.dream + c.links + c.recurring;
+    const total = c.schedule + c.finance + c.card + c.memo + c.page + c.diary + c.dream + c.recipe + c.links + c.recurring;
     if (!total && !cats) {
       UI.toast('백업 파일에 담긴 내용이 없어요');
       return;
     }
     UI.openDialog({
       title: '백업을 불러올까요?',
-      html: '이 파일에 담긴 내용: 일정 <b>' + c.schedule + '</b> · 가계부 <b>' + c.finance + '</b> · 카드 <b>' + c.card + '</b> · 메모 <b>' + c.memo + '</b> · 다이어리 <b>' + c.page + '장</b> · 일기 <b>' + c.diary + '</b> · 꿈 <b>' + c.dream + '</b> · 바로가기 <b>' + c.links + '</b>' +
+      html: '이 파일에 담긴 내용: 일정 <b>' + c.schedule + '</b> · 가계부 <b>' + c.finance + '</b> · 카드 <b>' + c.card + '</b> · 메모 <b>' + c.memo + '</b> · 다이어리 <b>' + c.page + '장</b> · 일기 <b>' + c.diary + '</b> · 꿈 <b>' + c.dream + '</b> · 레시피 <b>' + c.recipe + '</b> · 바로가기 <b>' + c.links + '</b>' +
         (c.recurring ? ' · 고정 수입/지출 <b>' + c.recurring + '</b>건' : '') +
         (cats ? ' · 카테고리 <b>' + cats + '</b>개' : '') +
         '<br><br>' +
@@ -356,7 +356,7 @@
       '<div class="set-card">' +
         '<button type="button" class="set-row" id="btn-export">' +
           '<span class="sicon">⬇️</span><span class="stext"><span class="stitle">JSON으로 백업 내보내기</span>' +
-          '<span class="ssub">일정·가계부·카드·메모·다이어리·일기·꿈·바로가기·고정 수입/지출을 파일 하나로 (사진은 이 폰에만)</span></span><span class="chev">›</span>' +
+          '<span class="ssub">일정·가계부·카드·메모·다이어리·일기·꿈·레시피·바로가기·고정 수입/지출을 파일 하나로 (사진은 이 폰에만)</span></span><span class="chev">›</span>' +
         '</button>' +
         '<button type="button" class="set-row" id="btn-import">' +
           '<span class="sicon">⬆️</span><span class="stext"><span class="stitle">백업 불러오기</span>' +
@@ -382,6 +382,7 @@
         '<div class="count-cell"><b>' + Store.writtenPages() + '</b><span>다이어리</span></div>' +
         '<div class="count-cell"><b>' + c.diary + '</b><span>일기</span></div>' +
         '<div class="count-cell"><b>' + c.dream + '</b><span>꿈</span></div>' +
+        '<div class="count-cell"><b>' + c.recipe + '</b><span>레시피</span></div>' +
         '<div class="count-cell"><b>' + c.links + '</b><span>바로가기</span></div>' +
       '</div>' +
       '<div class="info-box" style="margin-top:10px">' +
@@ -464,7 +465,7 @@
     host.querySelector('#btn-reset').addEventListener('click', function () {
       UI.confirmDialog({
         title: '모든 데이터를 지울까요?',
-        message: '일정 ' + Store.counts().schedule + '개, 가계부 ' + Store.counts().finance + '개, 카드 ' + Store.counts().card + '장, 메모 ' + Store.counts().memo + '개, 다이어리 ' + Store.writtenPages() + '장, 일기 ' + Store.counts().diary + '개, 꿈 ' + Store.counts().dream + '개, 바로가기 ' + Store.counts().links + '개가 모두 사라져요. 먼저 백업해 두는 것을 권해요.',
+        message: '일정 ' + Store.counts().schedule + '개, 가계부 ' + Store.counts().finance + '개, 카드 ' + Store.counts().card + '장, 메모 ' + Store.counts().memo + '개, 다이어리 ' + Store.writtenPages() + '장, 일기 ' + Store.counts().diary + '개, 꿈 ' + Store.counts().dream + '개, 레시피 ' + Store.counts().recipe + '개, 바로가기 ' + Store.counts().links + '개가 모두 사라져요. 먼저 백업해 두는 것을 권해요.',
         confirmLabel: '모두 지우기',
         danger: true,
         onConfirm: function () {
