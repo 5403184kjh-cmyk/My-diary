@@ -26,9 +26,7 @@
   let selected = UI.todayISO();
   let mood = '';
   let saveTimer = null;
-  let pinBuf = '';
-  let fpChecked = false;   // 이 화면에서 지문을 쓸 수 있는지 한 번만 확인
-  let fpUsable = false;
+  let lockBind = null;     // 잠금 화면의 숫자판·지문 버튼 연결
 
   // 사진·동영상 첨부
   let mediaItems = [];     // 지금 날짜 일기에 붙은 첨부 정보(가벼운 메타만)
@@ -493,128 +491,19 @@
   }
 
   /* ---------- 잠금 화면 ---------- */
-  function lockScreenHTML() {
-    return '' +
-      '<div class="lock-screen">' +
-        '<div class="lock-badge" aria-hidden="true">🔒</div>' +
-        '<h2 class="lock-title">일기 잠금</h2>' +
-        '<p class="lock-msg" id="lock-msg">4자리 비밀번호를 눌러 주세요</p>' +
-        '<div class="pin-dots" id="pin-dots" aria-label="비밀번호 4자리">' +
-          '<i></i><i></i><i></i><i></i>' +
-        '</div>' +
-        '<button type="button" class="btn-finger" id="finger-btn" hidden>👆 지문으로 열기</button>' +
-        '<div class="keypad" id="keypad">' +
-          ['1','2','3','4','5','6','7','8','9'].map(function (n) {
-            return '<button type="button" class="key" data-key="' + n + '">' + n + '</button>';
-          }).join('') +
-          '<button type="button" class="key key-blank" data-key="blank" aria-hidden="true" tabindex="-1"></button>' +
-          '<button type="button" class="key" data-key="0">0</button>' +
-          '<button type="button" class="key key-del" data-key="del" aria-label="한 자리 지우기">⌫</button>' +
-        '</div>' +
-        '<p class="lock-foot">지문을 등록해 두면 지문으로도 열 수 있어요.<br>비밀번호를 잊으면 일기를 열 수 없으니 꼭 기억해 주세요.</p>' +
-      '</div>';
-  }
-
-  function paintDots() {
-    const dots = host && host.querySelectorAll('#pin-dots i');
-    if (!dots) return;
-    dots.forEach(function (d, i) { d.classList.toggle('is-on', i < pinBuf.length); });
-  }
-
-  function lockMsg(text, bad) {
-    const m = host && host.querySelector('#lock-msg');
-    if (!m) return;
-    m.textContent = text;
-    m.classList.toggle('is-bad', !!bad);
-  }
-
-  function shake() {
-    const box = host && host.querySelector('.pin-dots');
-    if (!box) return;
-    box.classList.remove('shake');
-    void box.offsetWidth;
-    box.classList.add('shake');
-  }
-
   function renderLock() {
     if (window.App && App.setSubtitle) App.setSubtitle('잠금 상태');
-    host.innerHTML = lockScreenHTML();
-    paintDots();
-
-    // 지문 버튼: 이 기기에서 쓸 수 있을 때만 보여 줍니다.
-    const fb = host.querySelector('#finger-btn');
-    if (fb && DiaryLock.hasFingerprint()) {
-      if (fpChecked) {
-        if (fpUsable) fb.hidden = false;
-      } else {
-        DiaryLock.platformAvailable().then(function (ok) {
-          fpChecked = true;
-          fpUsable = ok;
-          const b = host && host.querySelector('#finger-btn');
-          if (b) b.hidden = !ok;
-        });
-      }
-    }
-
-    host.querySelectorAll('#keypad [data-key]').forEach(function (b) {
-      b.addEventListener('click', function () { pressKey(b.dataset.key); });
+    host.innerHTML = DiaryLock.screenHTML({
+      title: '일기 잠금',
+      badge: '🔒',
+      foot: '지문을 등록해 두면 지문으로도 열 수 있어요.<br>비밀번호를 잊으면 일기를 열 수 없으니 꼭 기억해 주세요.'
     });
-
-    if (fb) {
-      fb.addEventListener('click', function () {
-        fb.disabled = true;
-        DiaryLock.unlockWithFingerprint().then(function (r) {
-          const again = host && host.querySelector('#finger-btn');
-          if (again) again.disabled = false;
-          if (r.ok) {
-            pinBuf = '';
-            UI.toast('지문으로 열었어요');
-            render();
-          } else if (r.message) {
-            lockMsg(r.message, true);
-          }
-        });
-      });
-    }
-  }
-
-  function keyHandler(e) {
-    if (!host || !DiaryLock.isLocked() || (window.App && App.active !== 'diary')) return;
-    if (/^\d$/.test(e.key)) { pressKey(e.key); return; }
-    if (e.key === 'Backspace') { e.preventDefault(); pressKey('del'); }
-  }
-
-  function pressKey(k) {
-    if (k === 'blank') return;
-    if (k === 'del') {
-      pinBuf = pinBuf.slice(0, -1);
-      paintDots();
-      lockMsg('4자리 비밀번호를 눌러 주세요', false);
-      return;
-    }
-    if (pinBuf.length >= 4) return;
-    pinBuf += k;
-    paintDots();
-    if (pinBuf.length === 4) {
-      const pin = pinBuf;
-      setTimeout(function () {
-        if (Store.checkDiaryPin(pin)) {
-          pinBuf = '';
-          DiaryLock.unlock();
-          UI.toast('잠금을 풀었어요');
-          render();
-        } else {
-          pinBuf = '';
-          paintDots();
-          shake();
-          lockMsg('비밀번호가 맞지 않아요. 다시 눌러 주세요.', true);
-        }
-      }, 130);
-    }
+    lockBind = DiaryLock.bind(host, { scope: 'diary', tab: 'diary', onUnlocked: render });
   }
 
   function render() {
     if (!host) return;
+    if (lockBind) { lockBind.destroy(); lockBind = null; }
     if (DiaryLock.isLocked()) { clearMediaUrls(); renderLock(); return; }
     const entry = entryOf(selected);
     mood = entry && entry.mood ? entry.mood : '';
@@ -688,8 +577,6 @@
       lockBtn.addEventListener('click', function () {
         flush();
         DiaryLock.lock();
-        pinBuf = '';
-        lockMsg('4자리 비밀번호를 눌러 주세요', false);
         render();
         UI.toast('일기를 잠갔어요');
       });
@@ -821,8 +708,6 @@
     if (host && host.querySelector('#d-title') && host.querySelector('#d-body')) saveNow(true);
     clearMediaUrls();   // 사진·동영상에 쓰던 임시 주소를 돌려줍니다.
   }
-
-  document.addEventListener('keydown', keyHandler);
 
   // 검색 결과에서 특정 날짜의 일기로 바로 이동할 때 씁니다.
   function openDate(date) {

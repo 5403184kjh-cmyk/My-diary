@@ -58,9 +58,12 @@
     return p ? p.label : '기본';
   }
 
-  /* ---------- 일기 잠금 ---------- */
+  /* ---------- 일기·꿈 잠금 ---------- */
   function lockSectionHTML() {
+    const pinOn = Store.pinReady();
     const on = Store.lockReady();
+    const dreamOn = Store.dreamLockReady();
+    const anyOn = on || dreamOn;
     const c = Store.diaryLock();
     const fpOn = !!(c.webauthn && c.webauthn.id);
     const fpSupported = !!(window.DiaryLock && DiaryLock.supported());
@@ -68,10 +71,10 @@
     const fpSub = !fpSupported
       ? '이 브라우저에서는 지문을 쓸 수 없어요 · PIN으로 열 수 있어요'
       : (fpOn ? '등록됐어요 · 잠금 화면에서 한 번에 열 수 있어요'
-              : '이 기기의 지문으로도 일기를 열 수 있게 해요');
+              : '이 기기의 지문으로도 일기·꿈을 열 수 있게 해요');
 
     return '' +
-      '<div class="sec-head"><h2>일기 잠금</h2><span class="sub">4자리 비밀번호 · 지문</span></div>' +
+      '<div class="sec-head"><h2>일기 · 꿈 잠금</h2><span class="sub">4자리 비밀번호 · 지문</span></div>' +
       '<div class="set-card">' +
         '<div class="set-row lock-row">' +
           '<span class="sicon">🔒</span>' +
@@ -79,27 +82,33 @@
             '<span class="ssub">' + (on ? '켜짐 · 일기 탭을 열 때 비밀번호를 물어보아요' : '꺼짐 · 지금은 누구나 일기를 볼 수 있어요') + '</span></span>' +
           '<button type="button" class="pin-toggle mini' + (on ? ' is-on' : '') + '" id="lock-toggle" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="일기 잠금"><span class="sw"></span></button>' +
         '</div>' +
+        '<div class="set-row lock-row">' +
+          '<span class="sicon">✨</span>' +
+          '<span class="stext"><span class="stitle">꿈 잠금</span>' +
+            '<span class="ssub">' + (dreamOn ? '켜짐 · 꿈 탭을 열 때 비밀번호를 물어보아요' : '꺼짐 · 지금은 누구나 꿈을 볼 수 있어요') + '</span></span>' +
+          '<button type="button" class="pin-toggle mini' + (dreamOn ? ' is-on' : '') + '" id="dream-lock-toggle" role="switch" aria-checked="' + (dreamOn ? 'true' : 'false') + '" aria-label="꿈 잠금"><span class="sw"></span></button>' +
+        '</div>' +
         '<button type="button" class="set-row" id="btn-pin">' +
-          '<span class="sicon">🔢</span><span class="stext"><span class="stitle">' + (on ? '비밀번호 바꾸기' : '비밀번호 만들기') + '</span>' +
-          '<span class="ssub">' + (on ? '지금 쓰는 4자리를 확인한 뒤 새 4자리로 바꿔요' : '숫자 4자리를 정하면 잠금을 켜요') + '</span></span><span class="chev">›</span>' +
+          '<span class="sicon">🔢</span><span class="stext"><span class="stitle">' + (pinOn ? '비밀번호 바꾸기' : '비밀번호 만들기') + '</span>' +
+          '<span class="ssub">' + (pinOn ? '일기·꿈에 쓰는 4자리를 확인한 뒤 새 4자리로 바꿔요' : '숫자 4자리를 정하면 잠금을 켜요') + '</span></span><span class="chev">›</span>' +
         '</button>' +
-        '<div class="set-row lock-row' + (fpSupported && on ? '' : ' is-disabled') + '">' +
+        '<div class="set-row lock-row' + (fpSupported && anyOn ? '' : ' is-disabled') + '">' +
           '<span class="sicon">👆</span><span class="stext"><span class="stitle">지문으로 열기</span>' +
-          '<span class="ssub">' + (on ? fpSub : '일기 잠금을 먼저 켜 주세요') + '</span></span>' +
-          (fpSupported && on
+          '<span class="ssub">' + (anyOn ? fpSub : '일기 잠금을 먼저 켜 주세요') + '</span></span>' +
+          (fpSupported && anyOn
             ? '<button type="button" class="pin-toggle mini' + (fpOn ? ' is-on' : '') + '" id="fp-toggle" role="switch" aria-checked="' + (fpOn ? 'true' : 'false') + '" aria-label="지문으로 열기"><span class="sw"></span></button>'
             : '<span class="chev" aria-hidden="true">' + (fpSupported ? '' : '·') + '</span>') +
         '</div>' +
         (fpOn ? '<button type="button" class="set-row" id="btn-fp-again">' +
           '<span class="sicon">🔄</span><span class="stext"><span class="stitle">지문 다시 등록</span>' +
           '<span class="ssub">기기를 바꿔서 지문이 열리지 않을 때 눌러 주세요</span></span><span class="chev">›</span></button>' : '') +
-        (on ? '<button type="button" class="set-row danger" id="btn-lock-off">' +
-          '<span class="sicon">🔓</span><span class="stext"><span class="stitle">잠금 끄기</span>' +
-          '<span class="ssub">비밀번호를 확인한 뒤 잠금을 끄고 지문 등록도 지워요</span></span><span class="chev">›</span></button>' : '') +
+        (anyOn ? '<button type="button" class="set-row danger" id="btn-lock-off">' +
+          '<span class="sicon">🔓</span><span class="stext"><span class="stitle">' + (dreamOn ? '잠금 모두 끄기' : '잠금 끄기') + '</span>' +
+          '<span class="ssub">비밀번호를 확인한 뒤 ' + (dreamOn ? '일기·꿈 잠금과 ' : '잠금과 ') + '지문 등록도 지워요</span></span><span class="chev">›</span></button>' : '') +
       '</div>' +
       '<div class="info-box lock-note">' +
-        '이 잠금은 <b>화면을 가리는 잠금</b>이에요. 폰 안 브라우저 저장소의 일기를 암호화하지는 않아요.' +
-        '<div class="tiny">비밀번호를 잊으면 앱에서 일기를 열 수 없어요. 꼭 기억해 두시고, 폰을 바꾸기 전에는 백업 파일을 따로 보관해 주세요.</div>' +
+        '이 잠금은 <b>화면을 가리는 잠금</b>이에요. 폰 안 브라우저 저장소의 일기·꿈을 암호화하지는 않아요.' +
+        '<div class="tiny">비밀번호를 잊으면 앱에서 일기·꿈을 열 수 없어요. 꼭 기억해 두시고, 폰을 바꾸기 전에는 백업 파일을 따로 보관해 주세요.</div>' +
       '</div>';
   }
 
@@ -135,8 +144,9 @@
             const p2 = form.querySelector('input[name="pin2"]').value;
             if (!/^\d{4}$/.test(p1)) { UI.toast('숫자 4자리를 눌러 주세요'); return false; }
             if (p1 !== p2) { UI.toast('두 번 넣은 숫자가 달라요'); return false; }
-            Store.setDiaryPin(p1);
-            if (window.DiaryLock) DiaryLock.lock();
+            Store.setDiaryPin(p1, { enable: o.enableDiary !== false });
+            if (typeof o.onSaved === 'function') { try { o.onSaved(); } catch (e) { console.warn(e); } }
+            if (window.DiaryLock && o.relock !== false) DiaryLock.lock();
             render();
             UI.toast(o.doneMessage || '비밀번호를 정했어요 · 일기 잠금을 켰어요');
           } },
@@ -174,25 +184,69 @@
           askPinThen({
             title: '일기 잠금을 끌까요?',
             confirmLabel: '잠금 끄기',
-            helper: '잠금을 끄면 지문 등록도 함께 지워집니다.',
+            helper: Store.dreamLockReady()
+              ? '일기 잠금만 끄고 꿈 잠금과 지문 등록은 그대로 둡니다.'
+              : '잠금을 끄면 지문 등록도 함께 지워집니다.',
             onOk: function () {
               Store.setDiaryLockEnabled(false);
-              if (window.DiaryLock) DiaryLock.unlock();
-              UI.toast('일기 잠금을 껐어요');
+              // 꿈 잠금이 남아 있으면 꿈 탭은 계속 잠가 두어야 합니다.
+              if (!Store.dreamLockReady()) DiaryLock.unlock();
+              else DiaryLock.lock();
+              UI.toast(Store.dreamLockReady() ? '일기 잠금을 껐어요 · 꿈 잠금은 그대로예요' : '일기 잠금을 껐어요');
               render();
             }
           });
+        } else if (Store.pinReady()) {
+          // 꿈 잠금 등으로 이미 비밀번호가 있으면 새로 만들지 않고 그 비밀번호로 켭니다.
+          Store.setDiaryLockEnabled(true);
+          DiaryLock.lock();
+          UI.toast('일기 잠금을 켰어요 · 같은 비밀번호로 열 수 있어요');
+          render();
         } else {
           openPinSheet({ title: '일기 비밀번호 만들기' });
         }
       });
     }
 
+    // 꿈 잠금 스위치
+    const dreamToggle = host.querySelector('#dream-lock-toggle');
+    if (dreamToggle) {
+      dreamToggle.addEventListener('click', function () {
+        if (Store.dreamLockReady()) {
+          askPinThen({
+            title: '꿈 잠금을 끌까요?',
+            confirmLabel: '잠금 끄기',
+            helper: '일기 잠금은 그대로 두고 꿈 탭만 열어 둡니다.',
+            onOk: function () {
+              Store.setDreamLockEnabled(false);
+              if (window.DiaryLock && !Store.lockReady()) DiaryLock.unlock();
+              UI.toast('꿈 잠금을 껐어요');
+              render();
+            }
+          });
+          return;
+        }
+        if (!Store.pinReady()) {
+          openPinSheet({
+            title: '꿈 비밀번호 만들기',
+            enableDiary: false,
+            doneMessage: '꿈 잠금을 켰어요 · 비밀번호로 열 수 있어요',
+            onSaved: function () { Store.setDreamLockEnabled(true); }
+          });
+          return;
+        }
+        Store.setDreamLockEnabled(true);
+        if (window.DiaryLock) DiaryLock.lock();
+        UI.toast('꿈 잠금을 켰어요 · 같은 비밀번호로 열 수 있어요');
+        render();
+      });
+    }
+
     const pinBtn = host.querySelector('#btn-pin');
     if (pinBtn) {
       pinBtn.addEventListener('click', function () {
-        if (Store.lockReady()) {
-          openPinSheet({ title: '일기 비밀번호 바꾸기', needCurrent: true, doneMessage: '비밀번호를 바꿨어요' });
+        if (Store.pinReady()) {
+          openPinSheet({ title: '일기 · 꿈 비밀번호 바꾸기', needCurrent: true, doneMessage: '비밀번호를 바꿨어요' });
         } else {
           openPinSheet({ title: '일기 비밀번호 만들기' });
         }
@@ -209,7 +263,7 @@
           onOk: function () {
             Store.clearDiaryLock();
             if (window.DiaryLock) DiaryLock.unlock();
-            UI.toast('일기 잠금을 껐어요');
+            UI.toast('잠금을 껐어요');
             render();
           }
         });
@@ -250,12 +304,12 @@
   }
 
   function exportJSON() {
-    // 일기 잠금이 켜져 있으면 백업 파일을 내보내기 전에 비밀번호를 확인합니다.
-    if (window.DiaryLock && Store.lockReady() && DiaryLock.isLocked()) {
+    // 일기·꿈 잠금이 켜져 있으면 백업 파일을 내보내기 전에 비밀번호를 확인합니다.
+    if (window.DiaryLock && (Store.lockReady() || Store.dreamLockReady()) && DiaryLock.isAnyLocked()) {
       askPinThen({
         title: '백업을 내보낼까요?',
         confirmLabel: '내보내기',
-        helper: '백업 파일에는 일기 내용도 함께 담겨요.',
+        helper: '백업 파일에는 일기·꿈 내용도 함께 담겨요.',
         onOk: function () { exportJSONNow(); }
       });
       return;
@@ -404,7 +458,7 @@
 
       '<div class="sec-head"><h2>앱 정보</h2></div>' +
       '<div class="info-box">' +
-        '<b>나의 다이어리</b> v' + Store.APP_VERSION + ' · 화면 캐시 v20<br>' +
+        '<b>나의 다이어리</b> v' + Store.APP_VERSION + ' · 화면 캐시 v25<br>' +
         '일정 · 가계부 · 카드 · 메모 · 다이어리 · 일기 · 꿈 · 바로가기를 한곳에 모은 개인용 웹앱이에요.' +
         '<div class="tiny">카드 혜택 캡처·꿈 사진도 일기 사진처럼 사진 보관함(IndexedDB)에 저장돼서, 카드가 아무리 많아도 저장 공간이 모자라지 않아요.</div>' +
       '</div>' +

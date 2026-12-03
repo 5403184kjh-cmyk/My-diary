@@ -6,8 +6,8 @@ window.Store = (function () {
   'use strict';
 
   const KEY = 'myDiaryApp.v1';
-  const VERSION = 2;
-  const APP_VERSION = '1.7.0';
+  const VERSION = 3;
+  const APP_VERSION = '1.8.0';
 
   // 컬렉션 정의: 이름 -> 데이터 키 / 표시 이름
   const COLLECTIONS = {
@@ -67,7 +67,10 @@ window.Store = (function () {
         // 일반 가계부 기간·예산: startDay 1~28 또는 'last'(말일), budget 은 한 기간 지출 예산
         finance: { startDay: 1, budget: 0 },
         // 일기 잠금: { enabled, hash, salt, webauthn: { id } | null, updatedAt }
-        diaryLock: { enabled: false, hash: '', salt: '', webauthn: null, updatedAt: null }
+        // (hash·salt·webauthn 은 일기와 꿈이 함께 쓰는 비밀번호·지문입니다)
+        diaryLock: { enabled: false, hash: '', salt: '', webauthn: null, updatedAt: null },
+        // 꿈 잠금: { enabled, updatedAt } — 일기와 같은 4자리 비밀번호로 꿈 탭을 잠급니다.
+        dreamLock: { enabled: false, updatedAt: null }
       }
     };
   }
@@ -182,6 +185,24 @@ window.Store = (function () {
         out.settings.diaryLock.webauthn = null;
       }
     }
+
+    // 꿈 잠금 — 일기와 같은 4자리 비밀번호를 함께 씁니다.
+    const rawDreamLock = raw.settings && raw.settings.dreamLock;
+    const pinOk = !!(out.settings.diaryLock.hash && out.settings.diaryLock.salt);
+    if (rawDreamLock && typeof rawDreamLock === 'object') {
+      out.settings.dreamLock = {
+        enabled: !!rawDreamLock.enabled,
+        updatedAt: rawDreamLock.updatedAt || null
+      };
+    } else {
+      // 이 기능이 생기기 전 데이터: 일기 잠금을 쓰고 있었다면 꿈 탭도 같은 비밀번호로 잠급니다.
+      // (한 번 정해지면 아래처럼 꿈 잠금 설정이 저장되므로, 사용자가 끄면 다시 켜지지 않습니다.)
+      out.settings.dreamLock = {
+        enabled: !!(out.settings.diaryLock.enabled && pinOk),
+        updatedAt: null
+      };
+    }
+    if (out.settings.dreamLock.enabled && !pinOk) out.settings.dreamLock.enabled = false;
     return out;
   }
 
@@ -494,13 +515,21 @@ window.Store = (function () {
     return !!(l.enabled && l.hash && l.salt);
   }
 
-  function setDiaryPin(pin) {
+  // 비밀번호가 정해져 있는지 (일기·꿈이 함께 쓰는 4자리)
+  function pinReady() {
+    const l = diaryLock();
+    return !!(l.hash && l.salt);
+  }
+
+  function setDiaryPin(pin, opts) {
     const p = String(pin || '').replace(/[^0-9]/g, '');
     if (!/^\d{4}$/.test(p)) return false;
     const l = diaryLock();
+    const had = !!(l.hash && l.salt);
     l.salt = uid('s');
     l.hash = hashPin(p, l.salt);
-    l.enabled = true;
+    // 처음 정할 때는 일기 잠금을 켭니다. 이미 쓰던 비밀번호를 바꿀 때는 켜짐/꺼짐을 그대로 둡니다.
+    if (!had && (!opts || opts.enable !== false)) l.enabled = true;
     l.updatedAt = new Date().toISOString();
     save();
     return true;
@@ -518,8 +547,31 @@ window.Store = (function () {
     const l = diaryLock();
     if (on && !l.hash) return false;
     l.enabled = !!on;
-    if (!l.enabled) l.webauthn = null; // 잠금을 끄면 지문 등록도 함께 해제
+    // 잠금을 끄면 지문 등록도 함께 해제합니다(꿈 잠금이 남아 있으면 지문을 그대로 둡니다).
+    if (!l.enabled && !dreamLockReady()) l.webauthn = null;
     l.updatedAt = new Date().toISOString();
+    save();
+    return true;
+  }
+
+  /* ---------- 꿈 잠금 (일기와 같은 4자리 비밀번호) ---------- */
+  function dreamLock() {
+    if (!state.settings.dreamLock || typeof state.settings.dreamLock !== 'object') {
+      state.settings.dreamLock = { enabled: false, updatedAt: null };
+    }
+    return state.settings.dreamLock;
+  }
+
+  function dreamLockReady() {
+    const d = dreamLock();
+    return !!(d.enabled && pinReady());
+  }
+
+  function setDreamLockEnabled(on) {
+    if (on && !pinReady()) return false;   // 비밀번호가 없으면 먼저 만들어야 합니다.
+    const d = dreamLock();
+    d.enabled = !!on;
+    d.updatedAt = new Date().toISOString();
     save();
     return true;
   }
@@ -535,6 +587,7 @@ window.Store = (function () {
 
   function clearDiaryLock() {
     state.settings.diaryLock = { enabled: false, hash: '', salt: '', webauthn: null, updatedAt: new Date().toISOString() };
+    state.settings.dreamLock = { enabled: false, updatedAt: new Date().toISOString() };
     save();
   }
 
@@ -1177,9 +1230,13 @@ window.Store = (function () {
     setTheme: setTheme,
     diaryLock: diaryLock,
     lockReady: lockReady,
+    pinReady: pinReady,
     setDiaryPin: setDiaryPin,
     checkDiaryPin: checkDiaryPin,
     setDiaryLockEnabled: setDiaryLockEnabled,
+    dreamLock: dreamLock,
+    dreamLockReady: dreamLockReady,
+    setDreamLockEnabled: setDreamLockEnabled,
     setDiaryWebauthn: setDiaryWebauthn,
     clearDiaryLock: clearDiaryLock,
     customCats: customCats,

@@ -11,6 +11,7 @@
   };
 
   let host = null;
+  let lockBind = null;   // 잠금 화면의 숫자판·지문 버튼 연결
 
   /* ---------- 사진 (IndexedDB 사진 보관함) ---------- */
   // 꿈에는 사진 자체가 아니라 가벼운 참조('idb:<id>')만 남깁니다.
@@ -94,6 +95,8 @@
 
   function render() {
     if (!host) return;
+    if (lockBind) { lockBind.destroy(); lockBind = null; }
+    if (DiaryLock.isLocked('dream')) { renderLock(); return; }
     const list = dreams();
     const today = todaysDream(list);
     const rest = list;
@@ -106,7 +109,10 @@
             '<button type="button" class="mini-btn terra" id="dream-add">＋ 꿈 적기</button></div>' +
           '<div class="dream-grid">' + rest.map(cardHTML).join('') + '</div>'
         : '<div class="empty" style="padding-top:56px"><span class="emo">✨</span>' +
-          '아직 적어 둔 꿈이 없어요.<br>사진 한 장과 짧은 글로<br>매일 보고 싶은 꿈을 남겨 보세요.</div>');
+          '아직 적어 둔 꿈이 없어요.<br>사진 한 장과 짧은 글로<br>매일 보고 싶은 꿈을 남겨 보세요.' +
+          '<div style="margin-top:16px"><button type="button" class="mini-btn terra" id="dream-add">＋ 꿈 적기</button></div></div>') +
+      lockBarHTML() +
+      '<div style="height:8px"></div>';
 
     if (window.App && App.setSubtitle) {
       App.setSubtitle(list.length ? '오늘의 꿈 · 매일 한 장씩 바뀌어요' : '사진과 글로 꿈을 모아 두세요');
@@ -115,6 +121,102 @@
 
     hydratePhotos(host);
     bind();
+  }
+
+  /* ---------- 잠금 ---------- */
+  function renderLock() {
+    if (window.App && App.setSubtitle) App.setSubtitle('잠금 상태');
+    if (window.App && App.hideFab) App.hideFab();
+    host.innerHTML = DiaryLock.screenHTML({
+      title: '꿈 잠금',
+      badge: '🔒',
+      foot: '지문을 등록해 두면 지문으로도 열 수 있어요.<br>비밀번호를 잊으면 꿈을 열 수 없으니 꼭 기억해 주세요.'
+    });
+    lockBind = DiaryLock.bind(host, {
+      scope: 'dream',
+      tab: 'dream',
+      okToast: '꿈 잠금을 풀었어요',
+      onUnlocked: render
+    });
+  }
+
+  function lockBarHTML() {
+    const on = Store.dreamLockReady();
+    return '' +
+      '<div class="dream-lockbar' + (on ? ' is-on' : '') + '">' +
+        '<span class="dlb-ico" aria-hidden="true">' + (on ? '🔒' : '🔓') + '</span>' +
+        '<span class="dlb-text"><b>' + (on ? '꿈 잠금 켜짐' : '꿈 잠금 꺼짐') + '</b>' +
+          (on ? '일기와 같은 4자리 비밀번호·지문으로 지켜요' : '지금은 누구나 꿈을 볼 수 있어요') + '</span>' +
+        '<button type="button" class="mini-btn" id="dream-lock">' + (on ? '잠그기' : '잠금 켜기') + '</button>' +
+      '</div>';
+  }
+
+  function onlyDigits(input) {
+    if (!input) return;
+    input.addEventListener('input', function () {
+      input.value = String(input.value).replace(/[^0-9]/g, '').slice(0, 4);
+    });
+  }
+
+  function onLockButton() {
+    if (Store.dreamLockReady()) {
+      DiaryLock.lock();
+      render();
+      UI.toast('꿈을 잠갔어요');
+      return;
+    }
+    openLockSheet();
+  }
+
+  // 꿈 잠금 켜기 — 비밀번호가 있으면 그 비밀번호로, 없으면 새로 정합니다.
+  function openLockSheet() {
+    if (Store.pinReady()) {
+      UI.openSheet({
+        title: '꿈 잠금 켜기',
+        subtitle: '일기와 같은 4자리 비밀번호로 꿈을 지켜요',
+        body: '<div class="field"><label>지금 비밀번호</label>' +
+            '<input class="input pin-input" name="cur" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="숫자 4자리"></div>' +
+          '<div class="helper">꿈 탭을 열 때 이 비밀번호를 물어봐요.</div>',
+        buttons: [
+          { label: '잠금 켜기', kind: 'primary', submit: true, onClick: function (form) {
+              const cur = form.querySelector('input[name="cur"]').value;
+              if (!Store.checkDiaryPin(cur)) { UI.toast('비밀번호가 맞지 않아요'); return false; }
+              Store.setDreamLockEnabled(true);
+              DiaryLock.lock();
+              render();
+              UI.toast('꿈 잠금을 켰어요 · 비밀번호로 열 수 있어요');
+            } },
+          { label: '취소', kind: 'ghost' }
+        ],
+        onMount: function (form) { form.querySelectorAll('input.pin-input').forEach(onlyDigits); }
+      });
+      return;
+    }
+
+    UI.openSheet({
+      title: '꿈 비밀번호 만들기',
+      subtitle: '4자리 숫자를 정하면 꿈 탭을 잠가요',
+      body: '<div class="field"><label>비밀번호 (4자리)</label>' +
+          '<input class="input pin-input" name="pin1" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="숫자 4자리"></div>' +
+        '<div class="field"><label>한 번 더</label>' +
+          '<input class="input pin-input" name="pin2" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="같은 숫자 4자리"></div>' +
+        '<div class="helper">이 비밀번호는 일기 탭에도 그대로 쓸 수 있어요. 잊으면 앱에서 풀 수 없으니 꼭 기억해 주세요.</div>',
+      buttons: [
+        { label: '잠금 켜기', kind: 'primary', submit: true, onClick: function (form) {
+            const p1 = form.querySelector('input[name="pin1"]').value;
+            const p2 = form.querySelector('input[name="pin2"]').value;
+            if (!/^\d{4}$/.test(p1)) { UI.toast('숫자 4자리를 눌러 주세요'); return false; }
+            if (p1 !== p2) { UI.toast('두 번 넣은 숫자가 달라요'); return false; }
+            Store.setDiaryPin(p1, { enable: false });   // 일기 잠금은 건드리지 않습니다
+            Store.setDreamLockEnabled(true);
+            DiaryLock.lock();
+            render();
+            UI.toast('꿈 잠금을 켰어요 · 비밀번호로 열 수 있어요');
+          } },
+        { label: '취소', kind: 'ghost' }
+      ],
+      onMount: function (form) { form.querySelectorAll('input.pin-input').forEach(onlyDigits); }
+    });
   }
 
   function bind() {
@@ -126,6 +228,8 @@
     });
     const add = host.querySelector('#dream-add');
     if (add) add.addEventListener('click', function () { openEditor(null); });
+    const lockBtn = host.querySelector('#dream-lock');
+    if (lockBtn) lockBtn.addEventListener('click', onLockButton);
   }
 
   function openEditor(item) {
@@ -317,9 +421,9 @@
 
   T.dream = {
     id: 'dream',
-    label: '꿈',
-    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4l1.85 4.95 4.95 1.85-4.95 1.85L12 17l-1.85-4.95L5.2 10.2l4.95-1.85z"/><path d="M18.4 15.4l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>',
+    label: '꿈',    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4l1.85 4.95 4.95 1.85-4.95 1.85L12 17l-1.85-4.95L5.2 10.2l4.95-1.85z"/><path d="M18.4 15.4l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>',
     title: '꿈',
+    refresh: function () { if (host) render(); },
     render: function (root) {
       host = root;
       render();

@@ -1,8 +1,9 @@
 /* =========================================================
-   lock.js — 일기 잠금 (4자리 PIN + 지문/생체인증)
-   · PIN 확인은 store.js에 해시로 저장합니다.
+   lock.js — 일기·꿈 잠금 (4자리 PIN + 지문/생체인증)
+   · PIN 확인은 store.js에 해시로 저장합니다. 일기와 꿈은 같은 비밀번호를 씁니다.
+   · 잠금을 켜고 끄는 스위치는 탭마다 따로입니다(settings.diaryLock / settings.dreamLock).
    · 지문은 WebAuthn(platform authenticator)으로 등록·확인합니다.
-   · 이 잠금은 화면을 가리는 잠금이라, 기기에 저장된 일기 자체를
+   · 이 잠금은 화면을 가리는 잠금이라, 기기에 저장된 내용 자체를
      암호화하지는 않습니다.
    ========================================================= */
 window.DiaryLock = (function () {
@@ -10,19 +11,31 @@ window.DiaryLock = (function () {
 
   const AUTO_LOCK_MS = 3 * 60 * 1000; // 다른 앱에 다녀온 시간이 3분을 넘으면 다시 잠급니다.
 
-  let unlocked = false;   // 이번에 앱을 연 동안 풀어 둔 상태
+  let unlocked = false;   // 이번에 앱을 연 동안 풀어 둔 상태(일기·꿈 함께)
   let hiddenAt = 0;
   let busy = false;
+  let fpChecked = false;  // 이 기기에서 지문을 쓸 수 있는지 한 번만 확인
+  let fpUsable = false;
 
   function cfg() { return Store.diaryLock(); }
-  function enabled() { return Store.lockReady(); }
-  function isLocked() { return enabled() && !unlocked; }
+  function pinReady() {
+    return !!(window.Store && typeof Store.pinReady === 'function' ? Store.pinReady() : (cfg().hash && cfg().salt));
+  }
+
+  /* 잠금이 켜져 있는지 — scope: 'diary'(기본) 또는 'dream' */
+  function enabled(scope) {
+    if (scope === 'dream') return !!(window.Store && Store.dreamLockReady && Store.dreamLockReady());
+    return !!(window.Store && Store.lockReady && Store.lockReady());
+  }
+  function anyEnabled() { return enabled('diary') || enabled('dream'); }
+  function isLocked(scope) { return enabled(scope) && !unlocked; }
+  function isAnyLocked() { return anyEnabled() && !unlocked; }
   function unlock() { unlocked = true; }
   function lock() { unlocked = false; }
 
   function hasFingerprint() {
     const c = cfg();
-    return !!(c.enabled && c.webauthn && c.webauthn.id);
+    return !!(c.webauthn && c.webauthn.id);
   }
 
   /* ---------- WebAuthn 도우미 ---------- */
@@ -106,7 +119,7 @@ window.DiaryLock = (function () {
     });
   }
 
-  /* 지문으로 열기 */
+  /* 지문으로 열기 — 일기·꿈 같은 지문을 씁니다. */
   function unlockWithFingerprint() {
     const c = cfg();
     if (!c.webauthn || !c.webauthn.id) {
@@ -136,6 +149,141 @@ window.DiaryLock = (function () {
     });
   }
 
+  /* ---------- 잠금 화면 (일기·꿈이 같은 화면을 씁니다) ---------- */
+  function screenHTML(opts) {
+    const o = opts || {};
+    return '' +
+      '<div class="lock-screen">' +
+        '<div class="lock-badge" aria-hidden="true">' + (o.badge || '🔒') + '</div>' +
+        '<h2 class="lock-title">' + UI.esc(o.title || '일기 잠금') + '</h2>' +
+        '<p class="lock-msg" id="lock-msg">' + UI.esc(o.msg || '4자리 비밀번호를 눌러 주세요') + '</p>' +
+        '<div class="pin-dots" id="pin-dots" aria-label="비밀번호 4자리">' +
+          '<i></i><i></i><i></i><i></i>' +
+        '</div>' +
+        '<button type="button" class="btn-finger" id="finger-btn" hidden>👆 지문으로 열기</button>' +
+        '<div class="keypad" id="keypad">' +
+          ['1','2','3','4','5','6','7','8','9'].map(function (n) {
+            return '<button type="button" class="key" data-key="' + n + '">' + n + '</button>';
+          }).join('') +
+          '<button type="button" class="key key-blank" data-key="blank" aria-hidden="true" tabindex="-1"></button>' +
+          '<button type="button" class="key" data-key="0">0</button>' +
+          '<button type="button" class="key key-del" data-key="del" aria-label="한 자리 지우기">⌫</button>' +
+        '</div>' +
+        '<p class="lock-foot">' + (o.foot || '지문을 등록해 두면 지문으로도 열 수 있어요.<br>비밀번호를 잊으면 열 수 없으니 꼭 기억해 주세요.') + '</p>' +
+      '</div>';
+  }
+
+  /* 잠금 화면의 숫자판·지문 버튼을 연결합니다.
+     opts: { scope: 'diary'|'dream', tab: 탭 id, okToast, onUnlocked } */
+  function bind(host, opts) {
+    const o = opts || {};
+    const scope = o.scope === 'dream' ? 'dream' : 'diary';
+    const tabId = o.tab || scope;
+    let buf = '';
+    let alive = true;
+
+    function q(sel) { return host ? host.querySelector(sel) : null; }
+
+    function paintDots() {
+      const dots = host && host.querySelectorAll('#pin-dots i');
+      if (!dots) return;
+      dots.forEach(function (d, i) { d.classList.toggle('is-on', i < buf.length); });
+    }
+
+    function msg(text, bad) {
+      const m = q('#lock-msg');
+      if (!m) return;
+      m.textContent = text;
+      m.classList.toggle('is-bad', !!bad);
+    }
+
+    function shake() {
+      const box = q('.pin-dots');
+      if (!box) return;
+      box.classList.remove('shake');
+      void box.offsetWidth;
+      box.classList.add('shake');
+    }
+
+    function done() {
+      buf = '';
+      unlocked = true;
+      UI.toast(o.okToast || '잠금을 풀었어요');
+      if (typeof o.onUnlocked === 'function') o.onUnlocked();
+    }
+
+    function press(k) {
+      if (!alive || k === 'blank') return;
+      if (k === 'del') {
+        buf = buf.slice(0, -1);
+        paintDots();
+        msg(o.msg || '4자리 비밀번호를 눌러 주세요', false);
+        return;
+      }
+      if (buf.length >= 4) return;
+      buf += k;
+      paintDots();
+      if (buf.length === 4) {
+        const pin = buf;
+        setTimeout(function () {
+          if (!alive) return;
+          if (Store.checkDiaryPin(pin)) {
+            done();
+          } else {
+            buf = '';
+            paintDots();
+            shake();
+            msg('비밀번호가 맞지 않아요. 다시 눌러 주세요.', true);
+          }
+        }, 130);
+      }
+    }
+
+    host.querySelectorAll('#keypad [data-key]').forEach(function (b) {
+      b.addEventListener('click', function () { press(b.dataset.key); });
+    });
+
+    // 지문 버튼: 이 기기에서 쓸 수 있을 때만 보여 줍니다.
+    const fb = q('#finger-btn');
+    if (fb && hasFingerprint()) {
+      if (fpChecked) {
+        if (fpUsable) fb.hidden = false;
+      } else {
+        platformAvailable().then(function (ok) {
+          fpChecked = true;
+          fpUsable = ok;
+          const b = q('#finger-btn');
+          if (b) b.hidden = !ok;
+        });
+      }
+      fb.addEventListener('click', function () {
+        fb.disabled = true;
+        unlockWithFingerprint().then(function (r) {
+          const again = q('#finger-btn');
+          if (again) again.disabled = false;
+          if (r.ok) done();
+          else if (r.message) msg(r.message, true);
+        });
+      });
+    }
+
+    function onKey(e) {
+      if (!alive) return;
+      if (window.App && App.active !== tabId) return;
+      if (!isLocked(scope)) return;
+      if (/^\d$/.test(e.key)) { press(e.key); return; }
+      if (e.key === 'Backspace') { e.preventDefault(); press('del'); }
+    }
+    document.addEventListener('keydown', onKey);
+
+    return {
+      destroy: function () {
+        alive = false;
+        document.removeEventListener('keydown', onKey);
+      }
+    };
+  }
+
   /* ---------- 앱을 떠나 있던 시간으로 다시 잠그기 ---------- */
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') {
@@ -144,8 +292,14 @@ window.DiaryLock = (function () {
     }
     if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) {
       unlocked = false;
-      if (window.App && App.active === 'diary' && Tabs.diary && Tabs.diary.refresh) {
-        try { Tabs.diary.refresh(); } catch (e) {}
+      // 열려 있던 편집 창에는 잠그기 전 내용이 보이므로 함께 닫습니다.
+      try {
+        const sheet = document.getElementById('sheet-root');
+        if (sheet && sheet.classList.contains('is-open') && window.UI && UI.closeSheet) UI.closeSheet();
+      } catch (e) {}
+      const tab = window.App ? App.active : '';
+      if ((tab === 'diary' || tab === 'dream') && Tabs[tab] && Tabs[tab].refresh) {
+        try { Tabs[tab].refresh(); } catch (e) {}
       }
     }
     hiddenAt = 0;
@@ -153,7 +307,10 @@ window.DiaryLock = (function () {
 
   return {
     enabled: enabled,
+    anyEnabled: anyEnabled,
     isLocked: isLocked,
+    isAnyLocked: isAnyLocked,
+    pinReady: pinReady,
     unlock: unlock,
     lock: lock,
     hasFingerprint: hasFingerprint,
@@ -161,6 +318,8 @@ window.DiaryLock = (function () {
     platformAvailable: platformAvailable,
     registerFingerprint: registerFingerprint,
     unlockWithFingerprint: unlockWithFingerprint,
+    screenHTML: screenHTML,
+    bind: bind,
     AUTO_LOCK_MS: AUTO_LOCK_MS
   };
 })();
