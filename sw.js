@@ -2,26 +2,26 @@
    sw.js — 오프라인에서도 열리도록 파일을 캐시합니다.
    파일을 수정했다면 CACHE 이름의 숫자를 올려 주세요.
    ========================================================= */
-const CACHE = 'my-diary-v20';
+const CACHE = 'my-diary-v21';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/app.css?v=20',
-  './js/store.js?v=20',
-  './js/ui.js?v=20',
-  './js/theme.js?v=20',
-  './js/lock.js?v=20',
-  './js/media.js?v=20',
-  './js/tabs/schedule.js?v=20',
-  './js/tabs/finance.js?v=20',
-  './js/tabs/card.js?v=20',
-  './js/tabs/memo.js?v=20',
-  './js/tabs/diary.js?v=20',
-  './js/tabs/dream.js?v=20',
-  './js/tabs/links.js?v=20',
-  './js/tabs/settings.js?v=20',
-  './js/app.js?v=20',
+  './css/app.css?v=21',
+  './js/store.js?v=21',
+  './js/ui.js?v=21',
+  './js/theme.js?v=21',
+  './js/lock.js?v=21',
+  './js/media.js?v=21',
+  './js/tabs/schedule.js?v=21',
+  './js/tabs/finance.js?v=21',
+  './js/tabs/card.js?v=21',
+  './js/tabs/memo.js?v=21',
+  './js/tabs/diary.js?v=21',
+  './js/tabs/dream.js?v=21',
+  './js/tabs/links.js?v=21',
+  './js/tabs/settings.js?v=21',
+  './js/app.js?v=21',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-180.png'

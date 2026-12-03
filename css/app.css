@@ -1670,6 +1670,21 @@ html.lb-open{overflow:hidden;}
 }
 .cp-auto.is-on{border-color:var(--ink);}
 
+/* 일정 수정 시트: ‘할 일’ 입력칸 바탕색이 고른 달력 막대 색을 그대로 따라갑니다(안 고르면 흰색) */
+.input.task-color-input{
+  transition:background-color .18s ease,color .18s ease,border-color .18s ease,box-shadow .18s ease;
+}
+.input.task-color-input.is-colored{
+  background-color:var(--cb);
+  border-color:var(--task-border,rgba(59,48,38,.16));
+  color:var(--cf);
+}
+.input.task-color-input.is-colored::placeholder{color:var(--task-ph,rgba(59,48,38,.55));}
+.input.task-color-input.is-colored:focus{
+  border-color:var(--task-border,rgba(59,48,38,.16));
+  box-shadow:0 0 0 3px var(--task-ring,rgba(194,70,27,.20));
+}
+
 /* 검색 */
 .searchbar{
   display:flex;align-items:center;gap:8px;

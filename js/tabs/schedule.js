@@ -853,6 +853,32 @@
     let picked = isNew ? '' : String(item.color || '');
     const autoColor = colorOf({ text: (isNew ? '' : item.text) || '', color: '' });
 
+    // 색을 고른 상태면 ‘할 일’ 입력칸 바탕색도 그 색으로—진한 색이면 흰 글자, 안 고르면 흰색(default)
+    function pickedPalette() {
+      if (!picked) return null;
+      if (PALETTE[picked]) return { bg: PALETTE[picked].bg, fg: PALETTE[picked].fg };
+      if (/^#[0-9a-f]{6}$/i.test(picked)) return { bg: picked, fg: hexFg(picked) };
+      return null;
+    }
+
+    function paintTextInput(input) {
+      if (!input) return;
+      const pal = pickedPalette();
+      input.classList.toggle('is-colored', !!pal);
+      if (!pal) {
+        ['--cb', '--cf', '--task-border', '--task-ring', '--task-ph'].forEach(function (p) {
+          input.style.removeProperty(p);
+        });
+        return;
+      }
+      const dark = String(pal.fg).toUpperCase() === '#FFFFFF';
+      input.style.setProperty('--cb', pal.bg);
+      input.style.setProperty('--cf', pal.fg);
+      input.style.setProperty('--task-border', dark ? 'rgba(255,255,255,.42)' : 'rgba(59,48,38,.16)');
+      input.style.setProperty('--task-ring', dark ? 'rgba(31,26,21,.20)' : 'rgba(194,70,27,.20)');
+      input.style.setProperty('--task-ph', dark ? 'rgba(255,255,255,.78)' : 'rgba(59,48,38,.55)');
+    }
+
     const swatches = PALETTE_ORDER.map(function (k) {
       return '<button type="button" class="cp-dot' + (picked === k ? ' is-on' : '') + '" data-color="' + k + '" ' +
         'style="--cb:' + PALETTE[k].bg + ';--cf:' + PALETTE[k].fg + '" aria-label="' + (PALETTE_LABEL[k] || k) + '"></button>';
@@ -860,7 +886,7 @@
 
     const body = '' +
       '<div class="field"><label>할 일</label>' +
-        '<input class="input" name="text" type="text" maxlength="200" placeholder="예: 책 읽기 30분" value="' + UI.esc(isNew ? '' : item.text) + '">' +
+        '<input class="input task-color-input" name="text" type="text" maxlength="200" placeholder="예: 책 읽기 30분" value="' + UI.esc(isNew ? '' : item.text) + '">' +
       '</div>' +
       '<div class="field"><label>날짜</label>' +
         '<input class="input" name="date" type="date" value="' + UI.esc(isNew ? selected : item.date) + '">' +
@@ -874,7 +900,7 @@
           '<button type="button" class="cp-auto' + (picked ? '' : ' is-on') + '" data-color="" style="--cb:' + autoColor.bg + ';--cf:' + autoColor.fg + '">기본</button>' +
           '<div class="cp-grid">' + swatches + '</div>' +
         '</div>' +
-        '<div class="helper">생일은 노랑, 생리는 진한 초록, 아이는 연한 초록, 병원·치과는 주황, 납부·이체는 보라, 그 외는 기본 베이지로 표시돼요. 색은 연한 톤·진한 톤 중에 고를 수 있어요.</div>' +
+        '<div class="helper">고른 색은 위 ‘할 일’ 칸 바탕색에도 그대로 보여요. ‘기본’이면 흰색이에요. 생일은 노랑, 생리는 진한 초록, 아이는 연한 초록, 병원·치과는 주황, 납부·이체는 보라, 그 외는 기본 베이지로 표시돼요. 색은 연한 톤·진한 톤 중에 고를 수 있어요.</div>' +
       '</div>' +
       '<div class="field"><button type="button" class="pin-toggle ' + (star ? 'is-on' : '') + '" id="star-toggle">' +
         '<span class="sw"></span>중요하게 표시 (★)</button></div>';
@@ -924,6 +950,9 @@
       buttons: buttons,
       noFocus: !isNew,
       onMount: function (form) {
+        const textInput = form.querySelector('input[name="text"]');
+        paintTextInput(textInput);
+
         const toggle = form.querySelector('#star-toggle');
         if (toggle) {
           toggle.addEventListener('click', function () {
@@ -940,6 +969,7 @@
             pick.querySelectorAll('[data-color]').forEach(function (x) {
               x.classList.toggle('is-on', (x.dataset.color || '') === picked);
             });
+            paintTextInput(textInput);
           });
         }
       }
