@@ -34,7 +34,6 @@
   let monthOpen = (function () {
     try { return localStorage.getItem('myDiaryApp.calMonthOpen') !== '0'; } catch (e) { return true; }
   })();
-  let dayTurning = false;          // 하루 넘기는 애니메이션 중인지
   let swipedAt = 0;                // 방금 스와이프했는지(그 아래 클릭은 무시)
   let flashId = '';                // 방금 저장한 일정 — 타임라인에서 잠깐 반짝입니다
 
@@ -939,48 +938,43 @@
   }
 
   // 달력(또는 한 달 위)이 위로 올라가고 일간 타임라인이 화면에 들어오게 합니다.
+  // 위쪽 바(상단바) 높이를 재서, 제목이 반쯤 가려지지 않게 바로 아래에 맞춥니다.
+  function topbarGap() {
+    const tb = document.querySelector('.topbar');
+    const h = tb ? tb.getBoundingClientRect().height : 70;
+    return Math.round(h) + 6;
+  }
+
   function scrollToDayView() {
     const el = host && host.querySelector('#day-view');
     if (!el) return;
-    const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 74);
+    const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - topbarGap());
     try { window.scrollTo({ top: top, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, top); }
   }
 
   function dayGo(step) {
-    if (dayTurning) return;
-    let dir = 1, next;
+    let next;
     if (step === 'today') {
       const t = UI.todayISO();
       if (selected === t) { UI.toast('오늘 날짜예요'); return; }
-      dir = UI.parseISO(t) > UI.parseISO(selected) ? 1 : -1;
       next = t;
     } else {
-      dir = Number(step) < 0 ? -1 : 1;
-      next = UI.isoAdd(selected, dir);
+      next = UI.isoAdd(selected, Number(step) < 0 ? -1 : 1);
     }
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const dv = host && host.querySelector('#day-view');
     const prevTop = dv ? dv.getBoundingClientRect().top : null;
-    const apply = function () {
-      selected = next;
-      ym = UI.ymOf(next);      // 달이 바뀌면 위 달력·월 표시도 같이 따라갑니다
-      render();
-      const v2 = host && host.querySelector('#day-view');
-      // 달력 줄 수가 달라져도 보고 있던 일간 화면이 같은 자리에 있게 합니다.
-      if (v2 && prevTop != null && prevTop < window.innerHeight) {
-        const diff = v2.getBoundingClientRect().top - prevTop;
-        if (Math.abs(diff) > 1) window.scrollBy(0, diff);
-      }
-      if (v2 && !reduce) {
-        v2.classList.add(dir > 0 ? 'dv-in-next' : 'dv-in-prev');
-        setTimeout(function () { v2.classList.remove('dv-in-next', 'dv-in-prev'); }, 220);
-      }
-      dayTurning = false;
-    };
-    if (!dv || reduce) { apply(); return; }
-    dayTurning = true;
-    dv.classList.add(dir > 0 ? 'dv-out-next' : 'dv-out-prev');
-    setTimeout(apply, 125);
+    selected = next;
+    ym = UI.ymOf(next);      // 달이 바뀌면 위 달력·월 표시도 같이 따라갑니다
+    render();
+    const v2 = host && host.querySelector('#day-view');
+    // 달력 줄 수가 달라져도 보고 있던 일간 화면이 같은 자리에 있게 합니다.
+    if (v2 && prevTop != null && prevTop < window.innerHeight) {
+      const gap = topbarGap();
+      // 제목이 상단바에 반쯤 가려지는 자리(0~상단바 높이)라면 바로 아래로 내려 줍니다.
+      const target = (prevTop >= 0 && prevTop < gap) ? gap : prevTop;
+      const diff = v2.getBoundingClientRect().top - target;
+      if (Math.abs(diff) > 1) window.scrollBy(0, diff);
+    }
   }
 
   function bindDayView() {

@@ -444,15 +444,6 @@ button.cal-title:active{background:var(--bg-soft);}
   font-size:11px;color:var(--muted);line-height:1.5;
   word-break:keep-all;
 }
-
-.dv-out-next{animation:dvOutNext .125s ease-in forwards;}
-.dv-out-prev{animation:dvOutPrev .125s ease-in forwards;}
-.dv-in-next{animation:dvInNext .2s ease-out;}
-.dv-in-prev{animation:dvInPrev .2s ease-out;}
-@keyframes dvOutNext{to{opacity:.25;transform:translateX(-26px);}}
-@keyframes dvOutPrev{to{opacity:.25;transform:translateX(26px);}}
-@keyframes dvInNext{from{opacity:.25;transform:translateX(22px);}to{opacity:1;transform:none;}}
-@keyframes dvInPrev{from{opacity:.25;transform:translateX(-22px);}to{opacity:1;transform:none;}}
 @keyframes dvCardFlash{0%,55%{box-shadow:0 0 0 3px rgba(194,70,27,.7);}100%{box-shadow:0 1px 2px -1px rgba(59,48,38,.28);}}
 @keyframes dvFlash{0%,55%{background:var(--terra-soft);}100%{background:transparent;}}
 
