@@ -131,7 +131,38 @@ window.MediaStore = (function () {
   // 보관함에 남아 있는 모든 파일 id (사용하지 않는 파일 정리용)
   function keys() {
     return run('readonly', function (s) { return s.getAllKeys(); }).then(function (list) {
-      return Array.prototype.slice.call(list || []);
+      return Array.prototype.slice.call(list || []).map(String);
+    });
+  }
+
+  // 보관함에 남아 있는 모든 파일 id (사라진 사진 찾기에서 씁니다)
+  function allKeys() {
+    return keys();
+  }
+
+  // 보관함의 모든 파일을 [{ id, blob }] 로 가져옵니다.
+  function allItems() {
+    return openDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        let tx;
+        try { tx = db.transaction(STORE, 'readonly'); }
+        catch (e) { reject(e); return; }
+
+        const list = [];
+        let req;
+        try { req = tx.objectStore(STORE).openCursor(); }
+        catch (e) { reject(e); return; }
+
+        req.onsuccess = function () {
+          const cur = req.result;
+          if (!cur) return;
+          list.push({ id: String(cur.key), blob: cur.value });
+          cur.continue();
+        };
+        tx.oncomplete = function () { resolve(list); };
+        tx.onerror = function () { reject(tx.error || new Error('사진·동영상을 읽지 못했어요')); };
+        tx.onabort = function () { reject(tx.error || new Error('사진·동영상 읽기가 취소됐어요')); };
+      });
     });
   }
 
@@ -286,6 +317,8 @@ window.MediaStore = (function () {
     del: del,
     delMany: delMany,
     keys: keys,
+    allKeys: allKeys,
+    allItems: allItems,
     clear: clear,
     compressImage: compressImage,
     usage: usage

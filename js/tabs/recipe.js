@@ -175,7 +175,9 @@
         ? '<div class="rc-list" id="rc-list">' + view.map(rowHTML).join('') + '</div>'
         : (list.length
           ? '<div class="empty"><span class="emo">🍳</span>‘' + (filter === 'done' ? '해본 것' : '해볼 것') + '’에 담긴 레시피가 없어요.</div>'
-          : '<div class="empty"><span class="emo">🍳</span>아직 담아 둔 레시피가 없어요.<br>아래 <b>＋ 레시피</b>로 해볼 요리를 담아 보세요.</div>')) +
+          : '<div class="empty"><span class="emo">🍳</span>아직 담아 둔 레시피가 없어요.<br>아래 <b>＋ 레시피</b>로 해볼 요리를 담아 보세요.' +
+            '<br><button type="button" class="mini-btn terra" id="rc-find-lost" style="margin-top:14px">🔍 사라진 레시피 사진 찾기</button>' +
+            '<br><span style="display:block;margin-top:6px;font-size:11.5px;opacity:.85">레시피가 사라졌다면, 사진 보관함에 남은 사진으로 되살릴 수 있어요</span></div>')) +
       '<p class="rc-hint">캡처 사진을 누르면 크게 보고, 링크를 누르면 원문이 새 탭에서 열려요.</p>';
 
     if (window.App && App.setSubtitle) {
@@ -190,6 +192,9 @@
   }
 
   function bind() {
+    const lostBtn = host.querySelector('#rc-find-lost');
+    if (lostBtn) lostBtn.addEventListener('click', function () { findLostPhotos(); });
+
     host.querySelectorAll('[data-filter]').forEach(function (b) {
       b.addEventListener('click', function () {
         filter = b.dataset.filter;
@@ -349,6 +354,107 @@
 
     document.addEventListener('keydown', onKey);
     paint();
+  }
+
+  /* ---------- 사라진 레시피 사진 찾기(복구) ---------- */
+  function pad2(n) { return String(n).padStart(2, '0'); }
+
+  function stampOf(ms) {
+    const d = new Date(ms);
+    return pad2(d.getMonth() + 1) + '/' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  // 10초 안에 들어간(찍은) 사진끼리 같은 레시피로 묶습니다.
+  const GROUP_GAP = 10 * 1000;
+
+  function groupPhotos(images) {
+    const groups = [];
+    images.forEach(function (row) {
+      if (!row.at) { groups.push({ at: 0, ids: [row.id] }); return; }
+      const last = groups.length ? groups[groups.length - 1] : null;
+      if (last && last.at && row.at - last.at <= GROUP_GAP) {
+        last.ids.push(row.id);
+        last.at = row.at;
+      } else {
+        groups.push({ at: row.at, ids: [row.id] });
+      }
+    });
+    return groups;
+  }
+
+  /**
+   * 사진 보관함(IndexedDB)에 남아 있지만 어느 기록도 쓰지 않는 사진을 찾아
+   * 레시피로 되살립니다. (레시피가 통째로 지워졌을 때 사진만 남아 있는 경우)
+   */
+  function findLostPhotos(opts) {
+    const o = opts || {};
+    if (!window.MediaStore || !MediaStore.supported()) {
+      UI.toast('이 브라우저에서는 사진 보관함을 쓸 수 없어요');
+      return;
+    }
+    UI.toast('사진 보관함을 살펴보는 중…', 1600);
+
+    Store.findOrphanMedia().then(function (res) {
+      if (!res || !res.supported) { UI.toast('사진 보관함을 열지 못했어요'); return; }
+
+      if (!res.images.length) {
+        UI.openDialog({
+          title: '사라진 레시피 사진 찾기',
+          html: '아쉽게도 사진 보관함에 남아 있는 미연결 사진이 없어요.' +
+            (res.videos.length ? '<br><br>일기 동영상 <b>' + res.videos.length + '</b>개는 그대로 있어요.' : ''),
+          buttons: [{ label: '닫기', kind: 'ghost' }]
+        });
+        return;
+      }
+
+      const groups = groupPhotos(res.images);
+      const first = res.images[0] && res.images[0].at;
+      const last = res.images[res.images.length - 1] && res.images[res.images.length - 1].at;
+      const range = (first && last) ? stampOf(first) + ' ~ ' + stampOf(last) : '';
+
+      UI.openDialog({
+        title: '사라진 레시피 사진을 찾았어요',
+        html: '어느 기록도 쓰지 않는 사진 <b>' + res.images.length + '장</b>이 사진 보관함에 남아 있어요.<br>' +
+          '10초 안에 들어간 사진끼리 묶어 <b>' + groups.length + '개</b>의 레시피로 되살릴 수 있어요.' +
+          (range ? '<br><span class="tiny">' + range + ' 사이 사진</span>' : '') +
+          (res.videos.length ? '<br><span class="tiny">일기 동영상 ' + res.videos.length + '개는 건드리지 않아요.</span>' : '') +
+          '<br><br>사진은 그대로 두고 레시피에 다시 연결만 해요.',
+        buttons: [
+          { label: '취소', kind: 'ghost' },
+          { label: '레시피로 복구하기', kind: 'primary', onClick: function () { restoreLostPhotos(groups, res.images.length); } }
+        ]
+      });
+    }).catch(function (e) {
+      console.warn('사진 보관함을 살펴보지 못했습니다.', e);
+      UI.toast('사진 보관함을 살펴보지 못했어요');
+    });
+  }
+
+  function restoreLostPhotos(groups, totalPhotos) {
+    const used = new Set(Store.all('recipe').map(function (r) { return String(r.title || ''); }));
+    let made = 0;
+
+    groups.forEach(function (g) {
+      const base = g.at ? '복구된 레시피 (' + stampOf(g.at) + ')' : '복구된 레시피 (날짜 모름)';
+      let title = base;
+      let n = 2;
+      while (used.has(title)) { title = base + ' ' + n; n += 1; }
+      used.add(title);
+
+      const row = Store.add('recipe', {
+        title: title,
+        status: 'todo',
+        link: '',
+        ingredients: '',
+        memo: '사진 보관함에서 복구됨',
+        photos: g.ids.map(function (id) { return MediaStore.refOf(id); })
+      });
+      if (row) made += 1;
+    });
+
+    if (window.App && App.go) App.go('recipe');
+    else render();
+    UI.toast(made + '개의 레시피로 사진 ' + totalPhotos + '장을 되살렸어요 🍳', 4200);
   }
 
   /* ---------- 레시피 담기·고치기 ---------- */
@@ -559,6 +665,7 @@
     render: function (root) {
       host = root;
       render();
-    }
+    },
+    findLostPhotos: findLostPhotos
   };
 })();

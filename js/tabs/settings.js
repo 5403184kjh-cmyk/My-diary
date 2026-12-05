@@ -396,6 +396,17 @@
     }
   }
 
+  /* ---------- 안전 사본(직전 저장본) ---------- */
+  function prevRowHTML() {
+    const p = Store.prevSnapshot();
+    if (!p || !p.readable || !p.counts) return '';
+    const when = p.at ? UI.relTime(p.at) + ' 저장본' : '저장본';
+    return '<button type="button" class="set-row" id="btn-restore-prev">' +
+      '<span class="sicon">🛟</span><span class="stext"><span class="stitle">이전 저장본으로 되돌리기</span>' +
+      '<span class="ssub">' + when + ' · 일정 ' + p.counts.schedule + ' · 가계부 ' + p.counts.finance + ' · 카드 ' + p.counts.card + ' · 레시피 ' + p.counts.recipe + '</span></span><span class="chev">›</span>' +
+      '</button>';
+  }
+
   function render() {
     if (!host) return;
     const c = Store.counts();
@@ -407,22 +418,30 @@
       themeSectionHTML() +
       lockSectionHTML() +
       '<div class="sec-head"><h2>데이터 관리</h2><span class="sub">폰을 바꿀 때 꼭 백업</span></div>' +
+      '<div class="info-box backup-note">💡 <b>일주일에 한 번</b> ‘JSON으로 백업 내보내기’를 눌러 파일을 따로 보관해 두세요. 그래야 폰을 잃어버리거나 브라우저 저장소가 지워져도 되살릴 수 있어요.' +
+        '<div class="tiny">사진은 백업 파일에 담기지 않고 이 폰의 사진 보관함에만 있어요. 글은 주기적으로, 사진은 폰을 바꾸기 전에 따로 챙겨 주세요.</div>' +
+      '</div>' +
       '<div class="set-card">' +
         '<button type="button" class="set-row" id="btn-export">' +
-          '<span class="sicon">⬇️</span><span class="stext"><span class="stitle">JSON으로 백업 내보내기</span>' +
-          '<span class="ssub">일정·가계부·카드·메모·다이어리·일기·꿈·레시피·바로가기·고정 수입/지출을 파일 하나로 (사진은 이 폰에만)</span></span><span class="chev">›</span>' +
+          '<span class="sicon">⬇️</span><span class="stext"><span class="stitle">JSON으로 백업 내보내기 <b style="color:var(--terra-dark)">· 주기적 백업 권장</b></span>' +
+          '<span class="ssub">일주일에 한 번 내려받으면 안전해요 · 일정·가계부·카드·메모·다이어리·일기·꿈·레시피·바로가기를 파일 하나로</span></span><span class="chev">›</span>' +
         '</button>' +
         '<button type="button" class="set-row" id="btn-import">' +
           '<span class="sicon">⬆️</span><span class="stext"><span class="stitle">백업 불러오기</span>' +
           '<span class="ssub">내려받아 둔 JSON 파일을 그대로 복원해요</span></span><span class="chev">›</span>' +
         '</button>' +
+        '<button type="button" class="set-row" id="btn-find-lost">' +
+          '<span class="sicon">🔍</span><span class="stext"><span class="stitle">사라진 레시피 사진 찾기</span>' +
+          '<span class="ssub">사진 보관함에 남은 미연결 사진을 레시피로 되살려요</span></span><span class="chev">›</span>' +
+        '</button>' +
+        prevRowHTML() +
         '<button type="button" class="set-row" id="btn-clear-sample" ' + (sample ? '' : 'disabled') + '>' +
           '<span class="sicon">🧹</span><span class="stext"><span class="stitle">샘플 데이터 지우기</span>' +
           '<span class="ssub">' + (sample ? '예시로 넣은 ' + sample + '개만 지워요' : '지울 샘플 데이터가 없어요') + '</span></span><span class="chev">›</span>' +
         '</button>' +
         '<button type="button" class="set-row danger" id="btn-reset">' +
           '<span class="sicon">🗑️</span><span class="stext"><span class="stitle">모든 데이터 지우기</span>' +
-          '<span class="ssub">처음 상태로 되돌려요 (되돌릴 수 없어요)</span></span><span class="chev">›</span>' +
+          '<span class="ssub">처음 상태로 되돌려요 (되돌릴 수 없어요 · 안전 사본도 함께 지워요)</span></span><span class="chev">›</span>' +
         '</button>' +
         '<input type="file" id="import-file" accept="application/json,.json" style="display:none">' +
       '</div>' +
@@ -458,7 +477,7 @@
 
       '<div class="sec-head"><h2>앱 정보</h2></div>' +
       '<div class="info-box">' +
-        '<b>나의 다이어리</b> v' + Store.APP_VERSION + ' · 화면 캐시 v25<br>' +
+        '<b>나의 다이어리</b> v' + Store.APP_VERSION + ' · 화면 캐시 v' + Store.CACHE_VERSION + '<br>' +
         '일정 · 가계부 · 카드 · 메모 · 다이어리 · 일기 · 꿈 · 바로가기를 한곳에 모은 개인용 웹앱이에요.' +
         '<div class="tiny">카드 혜택 캡처·꿈 사진도 일기 사진처럼 사진 보관함(IndexedDB)에 저장돼서, 카드가 아무리 많아도 저장 공간이 모자라지 않아요.</div>' +
       '</div>' +
@@ -493,6 +512,35 @@
     }
 
     bindLock();
+
+    const lost = host.querySelector('#btn-find-lost');
+    if (lost) {
+      lost.addEventListener('click', function () {
+        if (window.Tabs && Tabs.recipe && typeof Tabs.recipe.findLostPhotos === 'function') Tabs.recipe.findLostPhotos();
+        else UI.toast('레시피 화면을 먼저 열어 주세요');
+      });
+    }
+
+    const restoreBtn = host.querySelector('#btn-restore-prev');
+    if (restoreBtn) {
+      restoreBtn.addEventListener('click', function () {
+        const p = Store.prevSnapshot();
+        if (!p || !p.counts) { UI.toast('이전 저장본을 읽지 못했어요'); return; }
+        const c = Store.counts();
+        UI.confirmDialog({
+          title: '이전 저장본으로 되돌릴까요?',
+          message: '지금 내용(일정 ' + c.schedule + ' · 가계부 ' + c.finance + ' · 카드 ' + c.card + ' · 메모 ' + c.memo + ' · 레시피 ' + c.recipe + ')이 이전 저장본(일정 ' + p.counts.schedule + ' · 가계부 ' + p.counts.finance + ' · 카드 ' + p.counts.card + ' · 메모 ' + p.counts.memo + ' · 레시피 ' + p.counts.recipe + ')으로 바뀼니다. 정말 되돌릴까요?',
+          confirmLabel: '되돌리기',
+          danger: true,
+          onConfirm: function () {
+            const r = Store.restorePrev();
+            if (!r) { UI.toast('이전 저장본을 읽지 못했어요'); return; }
+            UI.toast('이전 저장본으로 되돌렸어요');
+            render();
+          }
+        });
+      });
+    }
 
     host.querySelector('#btn-export').addEventListener('click', exportJSON);
     host.querySelector('#btn-import').addEventListener('click', pickFile);

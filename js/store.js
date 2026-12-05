@@ -6,8 +6,12 @@ window.Store = (function () {
   'use strict';
 
   const KEY = 'myDiaryApp.v1';
+  const PREV_KEY = 'myDiaryApp.v1.prev';              // 직전 상태 사본(되돌리기용)
+  const BROKEN_KEY = 'myDiaryApp.v1.broken';          // 읽지 못한 원본 보관
+  const BEFORE_KEY = 'myDiaryApp.v1.beforeRestore';   // 되돌리기 직전 상태 보관
   const VERSION = 3;
-  const APP_VERSION = '1.8.0';
+  const CACHE_VERSION = 26;                           // sw.js 의 CACHE 이름과 같게 맞춥니다
+  const APP_VERSION = '1.9.0';
 
   // 컬렉션 정의: 이름 -> 데이터 키 / 표시 이름
   const COLLECTIONS = {
@@ -79,6 +83,12 @@ window.Store = (function () {
   const listeners = [];
   let lastSaveOk = true;          // 마지막 저장이 실제로 디스크에 들어갔는지
   let lastFailNoticeAt = 0;
+  let lastSavedJSON = '';         // 마지막으로 저장에 성공한 글(직전 상태)
+  let lastPrevAt = 0;
+  let loadProblem = '';           // 불러오다 문제가 생겼을 때 안내할 말
+
+  const PREV_EVERY_MS = 60 * 1000;        // 사본 갱신은 1분에 한 번(저장 부담 줄이기)
+  const PREV_MAX_CHARS = 3500 * 1024;     // 너무 큰 자료는 사본을 만들지 않음(용량 보호)
 
   /* ---------- 내부 도우미 ---------- */
   function uid(prefix) {
@@ -203,6 +213,15 @@ window.Store = (function () {
       };
     }
     if (out.settings.dreamLock.enabled && !pinOk) out.settings.dreamLock.enabled = false;
+
+    /* 미래 버전에서 새로 생긴 데이터(이 버전이 모르는 키)도 버리지 않고 그대로 살려 둡니다.
+       구버전 화면이 잠깐 열려 저장해도 새 컬렉션이 통째로 사라지지 않도록 하는 방어입니다. */
+    Object.keys(raw).forEach(function (k) {
+      if (k === 'app' || k === 'version' || k === 'settings' || COLLECTIONS[k]) return;
+      if (k.charAt(0) === '_') return;               // 내부 표시용 키는 옮기지 않습니다
+      try { out[k] = JSON.parse(JSON.stringify(raw[k])); }
+      catch (e) { out[k] = raw[k]; }
+    });
     return out;
   }
 
@@ -237,13 +256,56 @@ window.Store = (function () {
     });
   }
 
-  /* ---------- 기본 API ---------- */
+  /* ---------- 불러오기·저장 (원본 보호) ---------- */
+  function safeGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function safeSet(key, value) {
+    try { localStorage.setItem(key, value); return true; } catch (e) { return false; }
+  }
+  function safeDel(key) {
+    try { localStorage.removeItem(key); return true; } catch (e) { return false; }
+  }
+
+  /**
+   * 직전 상태 사본을 따로 남겨 둡니다.
+   * 용량이 모자라면 사본을 지우고 본 데이터(myDiaryApp.v1) 저장을 우선합니다.
+   */
+  function keepPrev(json) {
+    if (!json || json.length > PREV_MAX_CHARS) { safeDel(PREV_KEY); return; }
+    if (Date.now() - lastPrevAt < PREV_EVERY_MS) return;
+    if (!safeSet(PREV_KEY, json)) safeDel(PREV_KEY);   // 자리가 없으면 사본은 포기
+    else lastPrevAt = Date.now();
+  }
+
   function load() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) state = normalize(JSON.parse(raw));
-    } catch (e) {
-      console.warn('저장된 데이터를 읽지 못했습니다.', e);
+    const raw = safeGet(KEY);
+    if (raw) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        // 저장된 글이 깨져 읽히지 않아도, 빈 상태로 덮어써 원본을 잃지 않도록
+        // 원본을 그대로 BROKEN_KEY 에 남겨 둡니다.
+        console.warn('저장된 데이터를 읽지 못했습니다. 원본을 따로 보관합니다.', e);
+        safeSet(BROKEN_KEY, raw);
+        loadProblem = '저장된 글을 읽지 못했어요. 원본은 따로 보관해 두었습니다.';
+      }
+
+      if (parsed && typeof parsed === 'object') {
+        state = normalize(parsed);
+        lastSavedJSON = raw;
+      } else {
+        // 읽지 못한 원본 대신 사본(PREV_KEY)이 있으면 그 내용으로 엽니다.
+        const prevRaw = safeGet(PREV_KEY);
+        if (prevRaw) {
+          try {
+            state = normalize(JSON.parse(prevRaw));
+            lastSavedJSON = '';
+            loadProblem = '이전 저장본으로 열었어요. 원본은 따로 보관해 두었습니다.';
+          } catch (e2) { /* 사본도 읽지 못하면 원본은 그대로 두고 빈 상태로 시작 */ }
+        }
+      }
     }
     if (migrate()) save();
     return state;
@@ -251,17 +313,42 @@ window.Store = (function () {
 
   function save() {
     state.settings.updatedAt = new Date().toISOString();
+
+    let json;
     try {
-      localStorage.setItem(KEY, JSON.stringify(state));
-      lastSaveOk = true;
-      return true;
+      json = JSON.stringify(state);
     } catch (e) {
       console.warn('저장 실패', e);
       lastSaveOk = false;
       noticeSaveFailure(e);
       return false;
     }
+
+    keepPrev(lastSavedJSON);      // 직전 상태 사본(자리가 모자라면 사본을 포기함)
+
+    try {
+      localStorage.setItem(KEY, json);
+      lastSavedJSON = json;
+      lastSaveOk = true;
+      return true;
+    } catch (e) {
+      // 용량이 모자라면 사본을 먼저 지우고 본 데이터 저장을 다시 시도합니다.
+      safeDel(PREV_KEY);
+      try {
+        localStorage.setItem(KEY, json);
+        lastSavedJSON = json;
+        lastSaveOk = true;
+        return true;
+      } catch (e2) {
+        console.warn('저장 실패', e2);
+        lastSaveOk = false;
+        noticeSaveFailure(e2);
+        return false;
+      }
+    }
   }
+
+  function loadNotice() { return loadProblem; }
 
   // 저장이 실패했을 때 조용히 넘기지 않고 꼭 알려 줍니다(너무 자주 뜨지 않게 8초에 한 번).
   function noticeSaveFailure(e) {
@@ -348,6 +435,12 @@ window.Store = (function () {
   function reset() {
     state = blank();
     state.settings.seeded = true; // 다시 샘플이 생기지 않도록
+    // 함께 보관하던 안전 사본도 지웁니다(모든 데이터 지우기).
+    lastSavedJSON = '';
+    lastPrevAt = 0;
+    safeDel(PREV_KEY);
+    safeDel(BROKEN_KEY);
+    safeDel(BEFORE_KEY);
     save();
     notify();
     // 일기 사진·동영상, 카드 혜택 캡처, 꿈 사진도 함께 지웁니다(IndexedDB).
@@ -404,6 +497,110 @@ window.Store = (function () {
     });
     if (!gone.length) return Promise.resolve(0);
     return MS.delMany(gone).catch(function () { return 0; });
+  }
+
+  /**
+   * 사진 id(`media_<타임스탬프 base36><무작위 5자>`)에서 만든 시각(ms)을 꺼냅니다.
+   * 알아볼 수 없는 id 는 0 을 돌려줍니다.
+   */
+  function mediaTimeOf(id) {
+    const m = /^media_([0-9a-z]+)$/i.exec(String(id || ''));
+    if (!m) return 0;
+    const s = m[1];
+    const lens = [8, 7];
+    for (let i = 0; i < lens.length; i++) {
+      const len = lens[i];
+      if (s.length < len) continue;
+      const n = parseInt(s.slice(0, len), 36);
+      // 2016-01-01 ~ 2100-01-01 사이면 진짜 시각으로 봅니다
+      if (isFinite(n) && n >= 1451606400000 && n <= 4102444800000) return n;
+    }
+    return 0;
+  }
+
+  /**
+   * 사진 보관함에 있지만 지금 어느 기록도 쓰지 않는 사진(미연결)을 찾습니다.
+   * 레시피가 구버전 화면 때문에 통째로 지워졌을 때 사진을 되살리는 데 씁니다.
+   * @returns Promise<{ supported, total, orphans, images:[{id,type,size,at}], videos:[{id,type,size,at}] }>
+   */
+  function findOrphanMedia() {
+    const MS = window.MediaStore;
+    if (!MS || !MS.supported || !MS.supported() || !MS.allItems) {
+      return Promise.resolve({ supported: false, total: 0, orphans: 0, images: [], videos: [] });
+    }
+    const inUse = new Set(mediaIdsInUse());
+
+    return MS.allItems().then(function (list) {
+      const images = [];
+      const videos = [];
+      let orphans = 0;
+      list.forEach(function (it) {
+        const id = String(it && it.id ? it.id : '');
+        if (!id || inUse.has(id)) return;
+        orphans += 1;
+        const blob = it.blob;
+        const type = blob && blob.type ? String(blob.type) : '';
+        const row = {
+          id: id,
+          type: type,
+          size: blob && blob.size ? Number(blob.size) : 0,
+          at: mediaTimeOf(id)
+        };
+        // 동영상은 일기용이므로 레시피 복구에서 뺍니다(글자 없는 형식은 사진으로 봅니다).
+        if (type.indexOf('video/') === 0) videos.push(row);
+        else images.push(row);
+      });
+
+      // 시간순으로 정렬합니다(시각을 모르는 사진은 뒤로).
+      images.sort(function (a, b) {
+        if (a.at && b.at) return a.at - b.at;
+        if (a.at) return -1;
+        if (b.at) return 1;
+        return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+      });
+
+      return { supported: true, total: list.length, orphans: orphans, images: images, videos: videos };
+    });
+  }
+
+  /* ---------- 안전 사본(직전 상태) ---------- */
+  function snapshotOf(key) {
+    const raw = safeGet(key);
+    if (!raw) return null;
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { return { at: null, bytes: raw.length, counts: null, readable: false }; }
+    const n = normalize(data);
+    const counts = {};
+    Object.keys(COLLECTIONS).forEach(function (name) { counts[name] = n[name][COLLECTIONS[name].key].length; });
+    counts.pages = n.page.items.filter(function (x) { return String(x.body || '').trim() !== ''; }).length;
+    return { at: (n.settings && n.settings.updatedAt) || null, bytes: raw.length, counts: counts, readable: true };
+  }
+
+  function prevSnapshot() { return snapshotOf(PREV_KEY); }
+  function brokenSnapshot() { return snapshotOf(BROKEN_KEY); }
+
+  /**
+   * 직전 상태 사본으로 되돌립니다. 되돌리기 직전 내용도 따로 보관해 둡니다.
+   */
+  function restorePrev() {
+    const raw = safeGet(PREV_KEY);
+    if (!raw) return null;
+    let data;
+    try { data = JSON.parse(raw); } catch (e) { return null; }
+
+    const now = safeGet(KEY);
+    if (now) safeSet(BEFORE_KEY, now);
+
+    state = normalize(data);
+    state.settings.seeded = true;
+    lastSavedJSON = raw;        // 사본을 지우지 않도록 같은 내용으로 저장
+    loadProblem = '';
+    save();
+    notify();
+    const counts = {};
+    Object.keys(COLLECTIONS).forEach(function (name) { counts[name] = all(name).length; });
+    counts.pages = writtenPages();
+    return { counts: counts };
   }
 
   /**
@@ -919,24 +1116,30 @@ window.Store = (function () {
 
   /* ---------- 백업 ---------- */
   function exportPayload() {
+    const data = {
+      version: VERSION,
+      schedule: state.schedule,
+      finance: state.finance,
+      memo: state.memo,
+      card: state.card,
+      page: state.page,
+      diary: state.diary,
+      dream: state.dream,
+      recipe: state.recipe,
+      links: state.links,
+      recurring: state.recurring,
+      settings: state.settings
+    };
+    // 새 버전에서 생긴 모르는 데이터도 백업에 함께 담습니다.
+    Object.keys(state).forEach(function (k) {
+      if (k === 'app' || k === 'version' || k === 'settings' || COLLECTIONS[k]) return;
+      data[k] = state[k];
+    });
     return {
       app: 'my-diary-app',
       appVersion: APP_VERSION,
       exportedAt: new Date().toISOString(),
-      data: JSON.parse(JSON.stringify({
-        version: VERSION,
-        schedule: state.schedule,
-        finance: state.finance,
-        memo: state.memo,
-        card: state.card,
-        page: state.page,
-        diary: state.diary,
-        dream: state.dream,
-        recipe: state.recipe,
-        links: state.links,
-        recurring: state.recurring,
-        settings: state.settings
-      }))
+      data: JSON.parse(JSON.stringify(data))
     };
   }
 
@@ -966,6 +1169,12 @@ window.Store = (function () {
         });
       });
       state.settings.seeded = true;
+
+      // 새 버전에서 생긴 모르는 데이터도 함께 살립니다.
+      Object.keys(src).forEach(function (k) {
+        if (k === 'app' || k === 'version' || k === 'settings' || COLLECTIONS[k]) return;
+        if (state[k] === undefined) state[k] = src[k];
+      });
 
       // 카테고리 목록은 겹치지 않게 합칩니다(사용자가 고친 목록이 있으면 그 기준).
       const inc = incoming.settings.catList;
@@ -1202,14 +1411,23 @@ window.Store = (function () {
 
   return {
     KEY: KEY,
+    PREV_KEY: PREV_KEY,
+    BROKEN_KEY: BROKEN_KEY,
     VERSION: VERSION,
+    CACHE_VERSION: CACHE_VERSION,
     APP_VERSION: APP_VERSION,
     COLLECTIONS: COLLECTIONS,
     get state() { return state; },
     load: load,
     save: save,
+    loadNotice: loadNotice,
     lastSaveOk: lastSaveOk_,
     mediaIdsInUse: mediaIdsInUse,
+    findOrphanMedia: findOrphanMedia,
+    mediaTimeOf: mediaTimeOf,
+    prevSnapshot: prevSnapshot,
+    brokenSnapshot: brokenSnapshot,
+    restorePrev: restorePrev,
     pruneMedia: pruneMedia,
     migrateEmbeddedPhotos: migrateEmbeddedPhotos,
     all: all,

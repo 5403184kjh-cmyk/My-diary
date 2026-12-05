@@ -155,6 +155,12 @@
   hideFab();
   Tabs[active].render(view);
 
+  /* ---------- 불러오다 문제가 있었으면 알려 주기 ---------- */
+  try {
+    const notice = Store.loadNotice ? Store.loadNotice() : '';
+    if (notice) UI.toast(notice, 6500);
+  } catch (e) { console.warn(e); }
+
   /* ---------- 예전 사진(data: URL)을 사진 보관함(IndexedDB)으로 옮기기 ---------- */
   // 카드 혜택 캡처·꿈 사진이 localStorage(약 5MB)를 차지해 저장이 실패하던 문제를 풀어 줍니다.
   if (window.Store && typeof Store.migrateEmbeddedPhotos === 'function') {
